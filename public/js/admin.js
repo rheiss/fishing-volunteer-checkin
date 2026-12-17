@@ -20,6 +20,7 @@ const adminApp = createApp({
       user: null,
       login: { username: '', password: '' },
       loginError: '',
+      showPw: { login: false, current: false, next: false, confirm: false },
 
       currentTab: 'export',
       tabs: [
@@ -93,6 +94,7 @@ const adminApp = createApp({
         this.user = data.user;
         sessionStorage.setItem(TOKEN_KEY, data.token);
         this.login = { username: '', password: '' };
+        this.showPw.login = false;
         this.loadEvents();
       } catch (error) {
         console.error('Login error:', error);
@@ -500,6 +502,7 @@ const adminApp = createApp({
           return;
         }
         this.pwChange = { current: '', next: '', confirm: '' };
+        this.showPw = { login: false, current: false, next: false, confirm: false };
         this.staffNotice('✓ Your password has been changed. Other devices you were logged in on have been logged out.');
       } catch (error) {
         this.staffFail(error.message || 'Failed to change password');

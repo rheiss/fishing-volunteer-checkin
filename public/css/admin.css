@@ -396,3 +396,32 @@ body {
 .section-gap-sm {
   margin-top: 12px;
 }
+
+/* Password field with Show/Hide button */
+.pw-wrap {
+  position: relative;
+}
+
+.form-group .pw-wrap input {
+  padding-right: 70px;
+}
+
+.pw-toggle {
+  position: absolute;
+  top: 50%;
+  right: 8px;
+  transform: translateY(-50%);
+  background: none;
+  border: none;
+  color: var(--primary);
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+  padding: 4px 6px;
+  border-radius: 4px;
+}
+
+.pw-toggle:hover,
+.pw-toggle:focus-visible {
+  background: var(--bg);
+}

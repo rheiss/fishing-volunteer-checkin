@@ -18,7 +18,13 @@
         </div>
         <div class="form-group">
           <label>Password:</label>
-          <input v-model="login.password" type="password" autocomplete="current-password" required />
+          <div class="pw-wrap">
+            <input v-model="login.password" :type="showPw.login ? 'text' : 'password'" autocomplete="current-password" required />
+            <button type="button" class="pw-toggle" @click="showPw.login = !showPw.login"
+                    :aria-pressed="showPw.login" :aria-label="showPw.login ? 'Hide password' : 'Show password'">
+              {{ showPw.login ? 'Hide' : 'Show' }}
+            </button>
+          </div>
         </div>
         <p v-if="loginError" class="error-text">{{ loginError }}</p>
         <button type="submit" class="btn-primary">Log In</button>
@@ -204,15 +210,33 @@
           <template v-else>
             <div class="form-group">
               <label>Current password:</label>
-              <input v-model="pwChange.current" type="password" autocomplete="current-password" />
+              <div class="pw-wrap">
+            <input v-model="pwChange.current" :type="showPw.current ? 'text' : 'password'" autocomplete="current-password" />
+            <button type="button" class="pw-toggle" @click="showPw.current = !showPw.current"
+                    :aria-pressed="showPw.current" :aria-label="showPw.current ? 'Hide password' : 'Show password'">
+              {{ showPw.current ? 'Hide' : 'Show' }}
+            </button>
+          </div>
             </div>
             <div class="form-group">
               <label>New password (at least 8 characters):</label>
-              <input v-model="pwChange.next" type="password" autocomplete="new-password" />
+              <div class="pw-wrap">
+            <input v-model="pwChange.next" :type="showPw.next ? 'text' : 'password'" autocomplete="new-password" />
+            <button type="button" class="pw-toggle" @click="showPw.next = !showPw.next"
+                    :aria-pressed="showPw.next" :aria-label="showPw.next ? 'Hide password' : 'Show password'">
+              {{ showPw.next ? 'Hide' : 'Show' }}
+            </button>
+          </div>
             </div>
             <div class="form-group">
               <label>New password again:</label>
-              <input v-model="pwChange.confirm" type="password" autocomplete="new-password" />
+              <div class="pw-wrap">
+            <input v-model="pwChange.confirm" :type="showPw.confirm ? 'text' : 'password'" autocomplete="new-password" />
+            <button type="button" class="pw-toggle" @click="showPw.confirm = !showPw.confirm"
+                    :aria-pressed="showPw.confirm" :aria-label="showPw.confirm ? 'Hide password' : 'Show password'">
+              {{ showPw.confirm ? 'Hide' : 'Show' }}
+            </button>
+          </div>
             </div>
             <button @click="changeMyPassword" class="btn-primary">Change My Password</button>
           </template>
