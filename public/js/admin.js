@@ -42,7 +42,7 @@ const adminApp = createApp({
       manualCheckin: emptyManualCheckin(),
       volunteerSearchResults: [],
       allEvents: [],
-      apiBaseUrl: '/api',
+      apiBaseUrl: 'api', // relative, so it works behind a proxy sub-path
     };
   },
   methods: {

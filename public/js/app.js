@@ -20,7 +20,7 @@ const app = createApp({
       checkinError: '',
       currentTime: '',
       resetCountdown: 0,
-      apiBaseUrl: '/api',
+      apiBaseUrl: 'api', // relative, so it works behind a proxy sub-path
     };
   },
   methods: {

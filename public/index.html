@@ -4,7 +4,14 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Volunteer Check-in</title>
-  <link rel="stylesheet" href="/css/style.css">
+  <script>
+    // Works behind a reverse proxy at any sub-path (e.g. Apache ProxyPass /checkin ...).
+    // Relative links below need a trailing slash: /checkin -> /checkin/
+    if (!/\/$|\.html$/.test(location.pathname)) {
+      location.replace(location.pathname + '/' + location.search + location.hash);
+    }
+  </script>
+  <link rel="stylesheet" href="css/style.css">
 </head>
 <body>
   <div id="app" style="display: none;">
@@ -126,7 +133,7 @@
     </div>
   </div>
 
-  <script src="/vendor/vue.global.prod.js"></script>
-  <script src="/js/app.js"></script>
+  <script src="vendor/vue.global.prod.js"></script>
+  <script src="js/app.js"></script>
 </body>
 </html>
