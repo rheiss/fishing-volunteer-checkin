@@ -18,6 +18,10 @@ const ADMIN_SESSION_TTL_MS = 12 * 60 * 60 * 1000; // 12 hours
 const LOGIN_WINDOW_MS = 15 * 60 * 1000;
 const MAX_LOGIN_FAILURES = 10;
 
+// Behind a reverse proxy on the same machine (Caddy/nginx), use the client's real IP from
+// X-Forwarded-For so per-IP login rate limiting works. Only trusts proxies on localhost.
+app.set('trust proxy', 'loopback');
+
 // Middleware (same-origin app, so no CORS)
 app.use(express.json());
 app.use(express.static(path.join(__dirname, 'public')));
