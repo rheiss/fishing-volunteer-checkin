@@ -9,6 +9,13 @@ cd "$(dirname "$0")/.."
 
 DB_PATH="data/checkin.db"
 
+# Use the app's time zone from .env, so the demo "today" events match the app's idea of today
+# (servers usually run in UTC, which is already tomorrow in the US evening).
+if [ -f .env ]; then
+    ENV_TZ="$(grep -E '^TZ=' .env | tail -1 | cut -d= -f2- || true)"
+    if [ -n "$ENV_TZ" ]; then export TZ="$ENV_TZ"; fi
+fi
+
 echo "🎣 Fishing Volunteer Check-in - Dummy Data Setup"
 echo "=================================================="
 echo ""

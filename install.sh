@@ -130,8 +130,8 @@ fi
 # ---------- system packages (Debian/Ubuntu) ----------
 APT_UPDATED=false
 apt_install() {
-  if ! $APT_UPDATED; then $SUDO apt-get update -y; APT_UPDATED=true; fi
-  $SUDO env DEBIAN_FRONTEND=noninteractive apt-get install -y "$@"
+  if ! $APT_UPDATED; then $SUDO apt-get update -y </dev/null; APT_UPDATED=true; fi
+  $SUDO env DEBIAN_FRONTEND=noninteractive apt-get install -y "$@" </dev/null
 }
 
 node_ok() {
@@ -150,6 +150,7 @@ if $IS_DEBIAN; then
   command -v sqlite3 >/dev/null 2>&1 || MISSING="$MISSING sqlite3"
   command -v make >/dev/null 2>&1 || MISSING="$MISSING build-essential"
   command -v openssl >/dev/null 2>&1 || MISSING="$MISSING openssl"
+  [ -d /usr/share/zoneinfo/America ] || MISSING="$MISSING tzdata"
   if [ -n "$MISSING" ]; then
     info "Needed system packages:$MISSING"
     if ask_yn "Install them now?" "y"; then
@@ -194,9 +195,9 @@ command -v sqlite3 >/dev/null 2>&1 && ok "sqlite3 $(sqlite3 -version | cut -d' '
 
 step "Installing app dependencies"
 if [ "$MODE" = "server" ]; then
-  npm ci --omit=dev --no-audit --no-fund
+  npm ci --omit=dev --no-audit --no-fund </dev/null
 else
-  npm ci --no-audit --no-fund
+  npm ci --no-audit --no-fund </dev/null
 fi
 ok "Dependencies installed"
 
@@ -350,7 +351,7 @@ if [ "$MODE" = "server" ]; then
 
   if [ -n "$DOMAIN" ]; then
     if command -v getent >/dev/null 2>&1 && [ -n "$PUBLIC_IP" ]; then
-      RESOLVED="$(getent ahostsv4 "$DOMAIN" 2>/dev/null | awk 'NR==1{print $1}')"
+      RESOLVED="$(getent ahostsv4 "$DOMAIN" 2>/dev/null | awk 'NR==1{print $1}' || true)"
       if [ -z "$RESOLVED" ]; then
         warn "$DOMAIN doesn't resolve yet. Create a DNS 'A' record pointing to $PUBLIC_IP."
         info "HTTPS will start working automatically once DNS is set up."
@@ -444,7 +445,7 @@ UNIT
       PORTS_DESC="SSH and the app port ($APP_PORT)"
     fi
     # Use the SSH port sshd actually listens on, so we never lock you out
-    SSH_PORT="$($SUDO sshd -T 2>/dev/null | awk '$1=="port"{print $2; exit}')"
+    SSH_PORT="$($SUDO sshd -T 2>/dev/null | awk '$1=="port"{print $2; exit}' || true)"
     SSH_PORT="${SSH_PORT:-22}"
     PORTS_DESC="${PORTS_DESC/SSH/SSH (port $SSH_PORT)}"
     if ask_yn "Turn on the firewall, allowing only $PORTS_DESC?" "y"; then
