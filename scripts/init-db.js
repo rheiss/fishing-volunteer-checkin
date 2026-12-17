@@ -1,9 +1,12 @@
 const sqlite3 = require('sqlite3').verbose();
 const path = require('path');
+const fs = require('fs');
 
 const dbPath = path.join(__dirname, '..', 'data', 'checkin.db');
 
 function initDb() {
+  fs.mkdirSync(path.dirname(dbPath), { recursive: true });
+
   const db = new sqlite3.Database(dbPath, (err) => {
     if (err) {
       console.error(err.message);
@@ -92,6 +95,9 @@ function initDb() {
         FOREIGN KEY (changed_by_user_id) REFERENCES users(id)
       )
     `);
+
+    db.run(`CREATE INDEX IF NOT EXISTS idx_pin_attempts_volunteer ON pin_attempts (volunteer_id, attempt_time)`);
+    db.run(`CREATE INDEX IF NOT EXISTS idx_events_date ON events (event_date)`);
 
     console.log('Database tables created successfully');
   });

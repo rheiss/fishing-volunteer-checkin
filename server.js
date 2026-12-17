@@ -1,22 +1,33 @@
 const express = require('express');
-const bodyParser = require('body-parser');
-const cors = require('cors');
 const path = require('path');
+const fs = require('fs');
+const crypto = require('crypto');
 const sqlite3 = require('sqlite3').verbose();
 const { stringify } = require('csv-stringify/sync');
 const Fuse = require('fuse.js');
+const { hashPin, hashPins, verifyPin, isHashed, isPeppered, hasPepper } = require('./lib/pin');
 
 const app = express();
 const PORT = process.env.PORT || 3000;
+const ADMIN_PASSWORD = process.env.ADMIN_PASSWORD || '';
 const dbPath = path.join(__dirname, 'data', 'checkin.db');
 
-// Middleware
-app.use(cors());
-app.use(bodyParser.json());
-app.use(bodyParser.urlencoded({ extended: true }));
-app.use(express.static('public'));
+const MAX_PIN_ATTEMPTS = 5;
+const CHECKIN_TOKEN_TTL_MS = 10 * 60 * 1000; // 10 minutes to pick an event after PIN
+const ADMIN_SESSION_TTL_MS = 12 * 60 * 60 * 1000; // 12 hours
+const LOGIN_WINDOW_MS = 15 * 60 * 1000;
+const MAX_LOGIN_FAILURES = 10;
+
+// Middleware (same-origin app, so no CORS)
+app.use(express.json());
+app.use(express.static(path.join(__dirname, 'public')));
 
 // Database
+if (!fs.existsSync(dbPath)) {
+  console.error(`Database not found at ${dbPath}. Run: npm run init-db`);
+  process.exit(1);
+}
+
 const db = new sqlite3.Database(dbPath, (err) => {
   if (err) {
     console.error('Database connection error:', err.message);
@@ -24,11 +35,11 @@ const db = new sqlite3.Database(dbPath, (err) => {
   }
   console.log('Connected to SQLite database');
 });
+db.run('PRAGMA foreign_keys = ON');
 
-// Utility: promisify database calls
 function dbRun(sql, params = []) {
   return new Promise((resolve, reject) => {
-    db.run(sql, params, function(err) {
+    db.run(sql, params, function (err) {
       if (err) reject(err);
       else resolve(this);
     });
@@ -53,16 +64,138 @@ function dbAll(sql, params = []) {
   });
 }
 
-// === API ENDPOINTS ===
+// === HELPERS ===
 
-// 1. Get today's events
+// Today's date in the server's local time zone (YYYY-MM-DD).
+// Set the TZ environment variable if the server runs somewhere other than the event's time zone.
+function localToday() {
+  const d = new Date();
+  const mm = String(d.getMonth() + 1).padStart(2, '0');
+  const dd = String(d.getDate()).padStart(2, '0');
+  return `${d.getFullYear()}-${mm}-${dd}`;
+}
+
+function isValidDate(s) {
+  return typeof s === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(s) && !isNaN(Date.parse(s));
+}
+
+function randomToken() {
+  return crypto.randomBytes(24).toString('hex');
+}
+
+function randomPin() {
+  return String(crypto.randomInt(0, 10000)).padStart(4, '0');
+}
+
+// Last 4 digits of a phone number, ignoring dashes/spaces/etc.
+function pinFromPhone(phone) {
+  const digits = String(phone || '').replace(/\D/g, '');
+  return digits.length >= 4 ? digits.slice(-4) : null;
+}
+
+// Accepts 1-4 digits; pads with leading zeros (spreadsheets often strip them).
+function normalizePin(raw) {
+  const s = String(raw ?? '').trim();
+  if (!/^\d{1,4}$/.test(s)) return null;
+  return s.padStart(4, '0');
+}
+
+function safeEqual(a, b) {
+  const ha = crypto.createHash('sha256').update(String(a)).digest();
+  const hb = crypto.createHash('sha256').update(String(b)).digest();
+  return crypto.timingSafeEqual(ha, hb);
+}
+
+// Minimal RFC 4180 CSV parser (handles quoted fields, commas and quotes inside quotes, CRLF).
+function parseCsv(text) {
+  text = String(text || '').replace(/^﻿/, '');
+  const rows = [];
+  let row = [];
+  let field = '';
+  let inQuotes = false;
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i];
+    if (inQuotes) {
+      if (c === '"') {
+        if (text[i + 1] === '"') {
+          field += '"';
+          i++;
+        } else {
+          inQuotes = false;
+        }
+      } else {
+        field += c;
+      }
+    } else if (c === '"') {
+      inQuotes = true;
+    } else if (c === ',') {
+      row.push(field);
+      field = '';
+    } else if (c === '\n' || c === '\r') {
+      if (c === '\r' && text[i + 1] === '\n') i++;
+      row.push(field);
+      rows.push(row);
+      row = [];
+      field = '';
+    } else {
+      field += c;
+    }
+  }
+  if (field !== '' || row.length) {
+    row.push(field);
+    rows.push(row);
+  }
+  return rows
+    .map((r) => r.map((f) => f.trim()))
+    .filter((r) => r.some((f) => f !== ''));
+}
+
+function isUniqueViolation(err) {
+  return err && err.code === 'SQLITE_CONSTRAINT' && /UNIQUE/.test(err.message);
+}
+
+// In-memory token stores (cleared on restart, which is fine for this app).
+const checkinTokens = new Map(); // token -> { volunteerId, expires }
+const adminSessions = new Map(); // token -> { userId, username, role, expires }
+const loginFailures = new Map(); // ip -> { count, first }
+
+setInterval(() => {
+  const now = Date.now();
+  for (const [k, v] of checkinTokens) if (v.expires < now) checkinTokens.delete(k);
+  for (const [k, v] of adminSessions) if (v.expires < now) adminSessions.delete(k);
+  for (const [k, v] of loginFailures) if (now - v.first > LOGIN_WINDOW_MS) loginFailures.delete(k);
+}, 60 * 1000).unref();
+
+function requireAdmin(req, res, next) {
+  const header = req.get('Authorization') || '';
+  const token = header.startsWith('Bearer ') ? header.slice(7) : '';
+  const session = token && adminSessions.get(token);
+  if (!session || session.expires < Date.now()) {
+    if (session) adminSessions.delete(token);
+    return res.status(401).json({ error: 'Please log in' });
+  }
+  req.user = session;
+  next();
+}
+
+async function audit(action, volunteerId, eventId, userId, details) {
+  await dbRun(
+    `INSERT INTO audit_log (action, volunteer_id, event_id, changed_by_user_id, details)
+     VALUES (?, ?, ?, ?, ?)`,
+    [action, volunteerId ?? null, eventId ?? null, userId ?? null, details ?? null]
+  );
+}
+
+// === PUBLIC (KIOSK) ENDPOINTS ===
+
+// Today's events
 app.get('/api/events/today', async (req, res) => {
   try {
-    const today = new Date().toISOString().split('T')[0];
     const events = await dbAll(
-      `SELECT id, name, event_date FROM events 
-       WHERE event_date = ? AND active = 1`,
-      [today]
+      `SELECT id, name, event_date FROM events
+       WHERE event_date = ? AND active = 1
+       ORDER BY name`,
+      [localToday()]
     );
     res.json(events);
   } catch (err) {
@@ -71,25 +204,16 @@ app.get('/api/events/today', async (req, res) => {
   }
 });
 
-// 2. Search volunteers (fuzzy match)
+// Search volunteers by name (fuzzy). Returns names only, never phones or PINs,
+// and nothing at all for an empty/1-character query.
 app.get('/api/volunteers/search', async (req, res) => {
   try {
-    const query = req.query.q || '';
-    const volunteers = await dbAll(
-      `SELECT id, name, phone FROM volunteers WHERE active = 1`
-    );
+    const query = String(req.query.q || '').trim();
+    if (query.length < 2) return res.json([]);
 
-    if (!query.trim()) {
-      return res.json(volunteers);
-    }
-
-    // Fuzzy search using Fuse.js
-    const fuse = new Fuse(volunteers, {
-      keys: ['name'],
-      threshold: 0.3,
-    });
-
-    const results = fuse.search(query).map((result) => result.item);
+    const volunteers = await dbAll(`SELECT id, name FROM volunteers WHERE active = 1`);
+    const fuse = new Fuse(volunteers, { keys: ['name'], threshold: 0.3 });
+    const results = fuse.search(query, { limit: 10 }).map((r) => r.item);
     res.json(results);
   } catch (err) {
     console.error(err);
@@ -97,117 +221,284 @@ app.get('/api/volunteers/search', async (req, res) => {
   }
 });
 
-// 3. Get volunteer by ID (for PIN verification)
-app.get('/api/volunteers/:id', async (req, res) => {
+// Verify PIN. On success returns a short-lived token that is required to check in.
+app.post('/api/volunteers/:id/verify-pin', async (req, res) => {
   try {
+    const volunteerId = Number(req.params.id);
+    const pin = String((req.body && req.body.pin) || '');
+
     const volunteer = await dbGet(
       `SELECT id, name, pin FROM volunteers WHERE id = ? AND active = 1`,
-      [req.params.id]
+      [volunteerId]
     );
     if (!volunteer) {
       return res.status(404).json({ error: 'Volunteer not found' });
     }
-    res.json(volunteer);
-  } catch (err) {
-    console.error(err);
-    res.status(500).json({ error: 'Failed to fetch volunteer' });
-  }
-});
 
-// 4. Verify PIN and check for failed attempts
-app.post('/api/volunteers/:id/verify-pin', async (req, res) => {
-  try {
-    const volunteerId = req.params.id;
-    const { pin } = req.body;
-
-    // Check if volunteer is locked out (5+ failed attempts in last hour)
-    const oneHourAgo = new Date(Date.now() - 60 * 60 * 1000)
-      .toISOString();
-    const failedAttempts = await dbGet(
-      `SELECT COUNT(*) as count FROM pin_attempts 
-       WHERE volunteer_id = ? AND attempt_time > ?`,
-      [volunteerId, oneHourAgo]
+    // SQLite stores CURRENT_TIMESTAMP as 'YYYY-MM-DD HH:MM:SS' (UTC), so compare in SQLite's format.
+    const { count } = await dbGet(
+      `SELECT COUNT(*) AS count FROM pin_attempts
+       WHERE volunteer_id = ? AND attempt_time > datetime('now', '-1 hour')`,
+      [volunteerId]
     );
 
-    if (failedAttempts.count >= 5) {
+    if (count >= MAX_PIN_ATTEMPTS) {
       return res.status(429).json({
-        error: 'Too many failed attempts. Please contact staff.',
+        error: 'Too many incorrect PINs. Please see a staff member.',
         lockout: true,
       });
     }
 
-    const volunteer = await dbGet(
-      `SELECT id, name, pin FROM volunteers WHERE id = ? AND active = 1`,
-      [volunteerId]
-    );
+    const { ok, needsRehash } = await verifyPin(pin, volunteer.pin);
 
-    if (!volunteer) {
-      return res.status(404).json({ error: 'Volunteer not found' });
-    }
-
-    if (volunteer.pin !== pin) {
-      // Log failed attempt
-      await dbRun(
-        `INSERT INTO pin_attempts (volunteer_id) VALUES (?)`,
-        [volunteerId]
-      );
-
-      const remaining = 5 - failedAttempts.count - 1;
+    if (!ok) {
+      await dbRun(`INSERT INTO pin_attempts (volunteer_id) VALUES (?)`, [volunteerId]);
+      const remaining = MAX_PIN_ATTEMPTS - count - 1;
+      if (remaining <= 0) {
+        return res.status(429).json({
+          error: 'Too many incorrect PINs. Please see a staff member.',
+          lockout: true,
+        });
+      }
       return res.status(401).json({
-        error: `Incorrect PIN. ${remaining} attempts remaining.`,
+        error: `Incorrect PIN. ${remaining} attempt${remaining === 1 ? '' : 's'} remaining.`,
         attemptsRemaining: remaining,
       });
     }
 
-    // Clear failed attempts on success
-    await dbRun(
-      `DELETE FROM pin_attempts WHERE volunteer_id = ?`,
-      [volunteerId]
-    );
+    await dbRun(`DELETE FROM pin_attempts WHERE volunteer_id = ?`, [volunteerId]);
 
-    res.json({ success: true, volunteer });
+    // Upgrade a plain-text or outdated hash now that we know the correct PIN
+    if (needsRehash) {
+      await dbRun(`UPDATE volunteers SET pin = ? WHERE id = ?`, [await hashPin(pin), volunteerId]);
+    }
+
+    const token = randomToken();
+    checkinTokens.set(token, { volunteerId, expires: Date.now() + CHECKIN_TOKEN_TTL_MS });
+
+    res.json({ success: true, token, volunteer: { id: volunteer.id, name: volunteer.name } });
   } catch (err) {
     console.error(err);
     res.status(500).json({ error: 'PIN verification failed' });
   }
 });
 
-// 5. Check in a volunteer
+// Self check-in. Requires the token from verify-pin, and only allows today's events.
 app.post('/api/checkins', async (req, res) => {
   try {
-    const { volunteerId, eventId, checkedInByUserId } = req.body;
-
-    // Check if already checked in
-    const existing = await dbGet(
-      `SELECT id FROM checkins WHERE volunteer_id = ? AND event_id = ?`,
-      [volunteerId, eventId]
-    );
-
-    if (existing) {
-      return res.status(409).json({
-        error: 'Volunteer already checked in for this event',
+    const { token, eventId } = req.body || {};
+    const entry = token && checkinTokens.get(token);
+    if (!entry || entry.expires < Date.now()) {
+      if (entry) checkinTokens.delete(token);
+      return res.status(401).json({
+        error: 'Your session expired. Please enter your PIN again.',
+        expired: true,
       });
     }
 
-    // Insert check-in
-    const result = await dbRun(
-      `INSERT INTO checkins (volunteer_id, event_id, checked_in_by_user_id) 
-       VALUES (?, ?, ?)`,
-      [volunteerId, eventId, checkedInByUserId || null]
+    const event = await dbGet(
+      `SELECT id, name, event_date FROM events WHERE id = ? AND active = 1`,
+      [eventId]
     );
+    if (!event || event.event_date !== localToday()) {
+      return res.status(400).json({ error: 'That event is not open for check-in today.' });
+    }
 
-    res.json({ success: true, checkinId: result.lastID });
+    try {
+      const result = await dbRun(
+        `INSERT INTO checkins (volunteer_id, event_id, checked_in_by_user_id)
+         VALUES (?, ?, NULL)`,
+        [entry.volunteerId, event.id]
+      );
+      checkinTokens.delete(token);
+      await audit('self_checkin', entry.volunteerId, event.id, null, null);
+      res.json({ success: true, checkinId: result.lastID });
+    } catch (e) {
+      if (isUniqueViolation(e)) {
+        checkinTokens.delete(token);
+        return res.status(409).json({
+          error: 'You are already checked in for this event.',
+          alreadyCheckedIn: true,
+        });
+      }
+      throw e;
+    }
   } catch (err) {
     console.error(err);
     res.status(500).json({ error: 'Check-in failed' });
   }
 });
 
-// 6. Get check-in status for event (for dashboard)
-app.get('/api/events/:eventId/checkins', async (req, res) => {
+// === ADMIN AUTH ===
+
+app.post('/api/admin/login', async (req, res) => {
+  try {
+    if (!ADMIN_PASSWORD) {
+      return res.status(503).json({
+        error: 'Admin login is disabled. Start the server with ADMIN_PASSWORD set.',
+      });
+    }
+
+    const ip = req.ip;
+    const failures = loginFailures.get(ip);
+    if (failures && failures.count >= MAX_LOGIN_FAILURES && Date.now() - failures.first < LOGIN_WINDOW_MS) {
+      return res.status(429).json({ error: 'Too many failed logins. Try again in 15 minutes.' });
+    }
+
+    const { username, password } = req.body || {};
+    const user = await dbGet(
+      `SELECT id, username, role FROM users WHERE username = ? AND active = 1`,
+      [String(username || '').trim()]
+    );
+
+    if (!user || !safeEqual(password || '', ADMIN_PASSWORD)) {
+      const f = loginFailures.get(ip);
+      if (!f || Date.now() - f.first > LOGIN_WINDOW_MS) {
+        loginFailures.set(ip, { count: 1, first: Date.now() });
+      } else {
+        f.count++;
+      }
+      return res.status(401).json({ error: 'Invalid username or password' });
+    }
+
+    loginFailures.delete(ip);
+    const token = randomToken();
+    adminSessions.set(token, {
+      userId: user.id,
+      username: user.username,
+      role: user.role,
+      expires: Date.now() + ADMIN_SESSION_TTL_MS,
+    });
+    res.json({ success: true, token, user: { username: user.username, role: user.role } });
+  } catch (err) {
+    console.error(err);
+    res.status(500).json({ error: 'Login failed' });
+  }
+});
+
+app.post('/api/admin/logout', requireAdmin, (req, res) => {
+  const token = (req.get('Authorization') || '').slice(7);
+  adminSessions.delete(token);
+  res.json({ success: true });
+});
+
+app.get('/api/admin/me', requireAdmin, (req, res) => {
+  res.json({ username: req.user.username, role: req.user.role });
+});
+
+// === ADMIN ENDPOINTS ===
+
+// All active events, newest first (for manual check-ins/corrections on any date)
+app.get('/api/admin/events', requireAdmin, async (req, res) => {
+  try {
+    const events = await dbAll(
+      `SELECT id, name, event_date, season FROM events
+       WHERE active = 1
+       ORDER BY event_date DESC, name`
+    );
+    res.json(events);
+  } catch (err) {
+    console.error(err);
+    res.status(500).json({ error: 'Failed to fetch events' });
+  }
+});
+
+// Volunteer search for staff (includes phone, and lockout status)
+app.get('/api/admin/volunteers/search', requireAdmin, async (req, res) => {
+  try {
+    const query = String(req.query.q || '').trim();
+    if (!query) return res.json([]);
+
+    const volunteers = await dbAll(
+      `SELECT v.id, v.name, v.phone,
+              (SELECT COUNT(*) FROM pin_attempts p
+               WHERE p.volunteer_id = v.id AND p.attempt_time > datetime('now', '-1 hour')) AS recent_failed_pins
+       FROM volunteers v WHERE v.active = 1`
+    );
+    const fuse = new Fuse(volunteers, { keys: ['name', 'phone'], threshold: 0.3 });
+    const results = fuse.search(query, { limit: 15 }).map((r) => ({
+      ...r.item,
+      locked: r.item.recent_failed_pins >= MAX_PIN_ATTEMPTS,
+    }));
+    res.json(results);
+  } catch (err) {
+    console.error(err);
+    res.status(500).json({ error: 'Search failed' });
+  }
+});
+
+// Add a single volunteer (e.g. a walk-up who isn't on the list)
+app.post('/api/admin/volunteers', requireAdmin, async (req, res) => {
+  try {
+    const name = String((req.body && req.body.name) || '').trim();
+    const phone = String((req.body && req.body.phone) || '').trim() || null;
+    const pinRaw = String((req.body && req.body.pin) || '').trim();
+
+    if (!name) return res.status(400).json({ error: 'Name is required' });
+
+    let pin = null;
+    if (pinRaw) {
+      pin = normalizePin(pinRaw);
+      if (!pin) return res.status(400).json({ error: 'PIN must be 4 digits' });
+    } else {
+      pin = pinFromPhone(phone) || randomPin();
+    }
+
+    const dupe = await dbGet(
+      `SELECT id FROM volunteers
+       WHERE lower(name) = lower(?) AND IFNULL(phone, '') = IFNULL(?, '') AND active = 1`,
+      [name, phone]
+    );
+    if (dupe) {
+      return res.status(409).json({ error: 'A volunteer with that name and phone already exists' });
+    }
+
+    const result = await dbRun(
+      `INSERT INTO volunteers (name, phone, pin) VALUES (?, ?, ?)`,
+      [name, phone, await hashPin(pin)]
+    );
+    await audit('add_volunteer', result.lastID, null, req.user.userId, name);
+    res.json({ success: true, volunteer: { id: result.lastID, name, phone }, pin });
+  } catch (err) {
+    console.error(err);
+    res.status(500).json({ error: 'Failed to add volunteer' });
+  }
+});
+
+// Reset a volunteer's PIN and clear any lockout
+app.post('/api/admin/volunteers/:id/reset-pin', requireAdmin, async (req, res) => {
+  try {
+    const volunteerId = Number(req.params.id);
+    const volunteer = await dbGet(`SELECT id, name, phone FROM volunteers WHERE id = ?`, [volunteerId]);
+    if (!volunteer) return res.status(404).json({ error: 'Volunteer not found' });
+
+    const pinRaw = String((req.body && req.body.pin) || '').trim();
+    let pin;
+    if (pinRaw) {
+      pin = normalizePin(pinRaw);
+      if (!pin) return res.status(400).json({ error: 'PIN must be 4 digits' });
+    } else {
+      pin = randomPin();
+    }
+
+    await dbRun(
+      `UPDATE volunteers SET pin = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?`,
+      [await hashPin(pin), volunteerId]
+    );
+    await dbRun(`DELETE FROM pin_attempts WHERE volunteer_id = ?`, [volunteerId]);
+    await audit('reset_pin', volunteerId, null, req.user.userId, null);
+    res.json({ success: true, pin });
+  } catch (err) {
+    console.error(err);
+    res.status(500).json({ error: 'Failed to reset PIN' });
+  }
+});
+
+// Check-ins for one event (dashboard)
+app.get('/api/events/:eventId/checkins', requireAdmin, async (req, res) => {
   try {
     const checkins = await dbAll(
-      `SELECT v.name, c.checked_in_at 
+      `SELECT v.name, datetime(c.checked_in_at, 'localtime') AS checked_in_at
        FROM checkins c
        JOIN volunteers v ON c.volunteer_id = v.id
        WHERE c.event_id = ?
@@ -221,22 +512,25 @@ app.get('/api/events/:eventId/checkins', async (req, res) => {
   }
 });
 
-// 7. Export data as CSV (admin/coordinator only)
-app.get('/api/export/checkins', async (req, res) => {
+// Export check-ins as CSV
+app.get('/api/export/checkins', requireAdmin, async (req, res) => {
   try {
-    const startDate = req.query.startDate || '2000-01-01';
-    const endDate = req.query.endDate || '2099-12-31';
+    const startDate = isValidDate(req.query.startDate) ? req.query.startDate : '2000-01-01';
+    const endDate = isValidDate(req.query.endDate) ? req.query.endDate : '2099-12-31';
 
     const data = await dbAll(
-      `SELECT 
+      `SELECT
          v.name,
-         e.name as event_name,
+         e.name AS event_name,
          e.event_date,
-         c.checked_in_at,
-         CASE WHEN c.checked_in_by_user_id IS NOT NULL THEN 'Staff' ELSE 'Self' END as checkin_type
+         datetime(c.checked_in_at, 'localtime') AS checked_in_at,
+         CASE WHEN c.checked_in_by_user_id IS NOT NULL THEN 'Staff' ELSE 'Self' END AS checkin_type,
+         u.username AS staff,
+         c.notes
        FROM checkins c
        JOIN volunteers v ON c.volunteer_id = v.id
        JOIN events e ON c.event_id = e.id
+       LEFT JOIN users u ON c.checked_in_by_user_id = u.id
        WHERE DATE(e.event_date) >= ? AND DATE(e.event_date) <= ?
        ORDER BY e.event_date DESC, c.checked_in_at DESC`,
       [startDate, endDate]
@@ -250,14 +544,13 @@ app.get('/api/export/checkins', async (req, res) => {
         { key: 'event_date', header: 'Event Date' },
         { key: 'checked_in_at', header: 'Check-in Time' },
         { key: 'checkin_type', header: 'Check-in Type' },
+        { key: 'staff', header: 'Staff' },
+        { key: 'notes', header: 'Notes' },
       ],
     });
 
     res.setHeader('Content-Type', 'text/csv');
-    res.setHeader(
-      'Content-Disposition',
-      `attachment; filename=checkins-${new Date().toISOString().split('T')[0]}.csv`
-    );
+    res.setHeader('Content-Disposition', `attachment; filename=checkins-${localToday()}.csv`);
     res.send(csv);
   } catch (err) {
     console.error(err);
@@ -265,92 +558,124 @@ app.get('/api/export/checkins', async (req, res) => {
   }
 });
 
-// 8. Import volunteers from CSV (admin only)
-app.post('/api/import/volunteers', express.text(), async (req, res) => {
+// Import volunteers from CSV (columns: name, phone, pin — pin optional)
+app.post('/api/import/volunteers', requireAdmin, express.text({ limit: '2mb' }), async (req, res) => {
   try {
-    const lines = req.body.trim().split('\n');
-    const headers = lines[0].split(',').map((h) => h.trim().toLowerCase());
-
-    let inserted = 0;
-    for (let i = 1; i < lines.length; i++) {
-      const values = lines[i].split(',').map((v) => v.trim());
-      if (!values[0]) continue; // Skip empty lines
-
-      const name = values[headers.indexOf('name')];
-      const phone = values[headers.indexOf('phone')];
-      const pinFromCsv = values[headers.indexOf('pin')];
-
-      // Default PIN: last 4 digits of phone
-      let pin = pinFromCsv;
-      if (!pin && phone) {
-        pin = phone.slice(-4);
-      }
-      if (!pin) {
-        pin = '0000'; // Fallback
-      }
-
-      try {
-        await dbRun(
-          `INSERT INTO volunteers (name, phone, pin) VALUES (?, ?, ?)`,
-          [name, phone || null, pin]
-        );
-        inserted++;
-      } catch (e) {
-        // Ignore duplicates or errors
-        console.warn(`Skipped: ${name}`);
-      }
+    const rows = parseCsv(typeof req.body === 'string' ? req.body : '');
+    if (rows.length < 2) {
+      return res.status(400).json({ error: 'CSV needs a header row and at least one volunteer' });
     }
 
-    res.json({ success: true, inserted });
+    const headers = rows[0].map((h) => h.toLowerCase());
+    const nameIdx = headers.indexOf('name');
+    const phoneIdx = headers.indexOf('phone');
+    const pinIdx = headers.indexOf('pin');
+    if (nameIdx === -1) {
+      return res.status(400).json({ error: 'CSV must have a "name" column in the header row' });
+    }
+
+    const skipped = [];
+    const generatedPins = [];
+    const toInsert = []; // { name, phone, pin }
+    const seen = new Set(); // catches the same person twice within one CSV
+
+    for (let i = 1; i < rows.length; i++) {
+      const values = rows[i];
+      const line = i + 1;
+      const name = (values[nameIdx] || '').trim();
+      const phone = phoneIdx >= 0 ? (values[phoneIdx] || '').trim() || null : null;
+      const pinRaw = pinIdx >= 0 ? (values[pinIdx] || '').trim() : '';
+
+      if (!name) {
+        skipped.push({ line, name: '', reason: 'missing name' });
+        continue;
+      }
+
+      let pin = null;
+      if (pinRaw) {
+        pin = normalizePin(pinRaw);
+        if (!pin) {
+          skipped.push({ line, name, reason: `invalid PIN "${pinRaw}"` });
+          continue;
+        }
+      } else {
+        pin = pinFromPhone(phone);
+        if (!pin) {
+          pin = randomPin();
+          generatedPins.push({ name, pin });
+        }
+      }
+
+      const key = `${name.toLowerCase()}|${phone || ''}`;
+      const dupe =
+        seen.has(key) ||
+        (await dbGet(
+          `SELECT id FROM volunteers
+           WHERE lower(name) = lower(?) AND IFNULL(phone, '') = IFNULL(?, '') AND active = 1`,
+          [name, phone]
+        ));
+      if (dupe) {
+        skipped.push({ line, name, reason: 'already exists' });
+        continue;
+      }
+      seen.add(key);
+      toInsert.push({ name, phone, pin });
+    }
+
+    // Hash in parallel (~50ms each), then insert
+    const hashes = await hashPins(toInsert.map((v) => v.pin));
+    for (let i = 0; i < toInsert.length; i++) {
+      await dbRun(`INSERT INTO volunteers (name, phone, pin) VALUES (?, ?, ?)`, [
+        toInsert[i].name,
+        toInsert[i].phone,
+        hashes[i],
+      ]);
+    }
+    const inserted = toInsert.length;
+
+    if (inserted) {
+      await audit('import_volunteers', null, null, req.user.userId, `${inserted} imported`);
+    }
+    res.json({ success: true, inserted, skipped, generatedPins });
   } catch (err) {
     console.error(err);
     res.status(500).json({ error: 'Import failed' });
   }
 });
 
-// 9. Manual check-in (staff override)
-app.post('/api/checkins/manual', async (req, res) => {
+// Manual check-in / correction by staff (any event date)
+app.post('/api/checkins/manual', requireAdmin, async (req, res) => {
   try {
-    const { volunteerId, eventId, checkedInByUserId, notes } = req.body;
+    const { volunteerId, eventId } = req.body || {};
+    const notes = String((req.body && req.body.notes) || '').trim();
+    const userId = req.user.userId;
 
-    // Allow override even if already checked in
+    const volunteer = await dbGet(`SELECT id FROM volunteers WHERE id = ?`, [volunteerId]);
+    const event = await dbGet(`SELECT id FROM events WHERE id = ?`, [eventId]);
+    if (!volunteer || !event) {
+      return res.status(400).json({ error: 'Unknown volunteer or event' });
+    }
+
     const existing = await dbGet(
       `SELECT id FROM checkins WHERE volunteer_id = ? AND event_id = ?`,
       [volunteerId, eventId]
     );
 
     if (existing) {
-      // Update existing
       await dbRun(
-        `UPDATE checkins SET notes = ?, checked_in_by_user_id = ? 
-         WHERE volunteer_id = ? AND event_id = ?`,
-        [notes || 'Corrected by staff', checkedInByUserId, volunteerId, eventId]
+        `UPDATE checkins SET notes = ?, checked_in_by_user_id = ? WHERE id = ?`,
+        [notes || 'Corrected by staff', userId, existing.id]
       );
-
-      // Log audit
-      await dbRun(
-        `INSERT INTO audit_log (action, volunteer_id, event_id, changed_by_user_id, details)
-         VALUES ('corrected_checkin', ?, ?, ?, ?)`,
-        [volunteerId, eventId, checkedInByUserId, notes]
-      );
-
+      await audit('corrected_checkin', volunteerId, eventId, userId, notes || null);
       return res.json({ success: true, action: 'updated' });
     }
 
-    // Insert new
     await dbRun(
-      `INSERT INTO checkins (volunteer_id, event_id, checked_in_by_user_id, notes) 
+      `INSERT INTO checkins (volunteer_id, event_id, checked_in_by_user_id, notes)
        VALUES (?, ?, ?, ?)`,
-      [volunteerId, eventId, checkedInByUserId, notes || 'Manually added by staff']
+      [volunteerId, eventId, userId, notes || 'Manually added by staff']
     );
-
-    // Log audit
-    await dbRun(
-      `INSERT INTO audit_log (action, volunteer_id, event_id, changed_by_user_id, details)
-       VALUES ('manual_checkin', ?, ?, ?, ?)`,
-      [volunteerId, eventId, checkedInByUserId, notes]
-    );
-
+    await audit('manual_checkin', volunteerId, eventId, userId, notes || null);
     res.json({ success: true, action: 'created' });
   } catch (err) {
     console.error(err);
@@ -358,17 +683,20 @@ app.post('/api/checkins/manual', async (req, res) => {
   }
 });
 
-// 10. Add event (admin)
-app.post('/api/events', async (req, res) => {
+// Add event
+app.post('/api/events', requireAdmin, async (req, res) => {
   try {
-    const { name, eventDate, description, season } = req.body;
+    const { name, eventDate, description, season } = req.body || {};
+    if (!String(name || '').trim() || !isValidDate(eventDate)) {
+      return res.status(400).json({ error: 'Event name and a valid date (YYYY-MM-DD) are required' });
+    }
 
     const result = await dbRun(
-      `INSERT INTO events (name, event_date, description, season) 
+      `INSERT INTO events (name, event_date, description, season)
        VALUES (?, ?, ?, ?)`,
-      [name, eventDate, description || null, season || null]
+      [String(name).trim(), eventDate, description || null, season || null]
     );
-
+    await audit('add_event', null, result.lastID, req.user.userId, String(name).trim());
     res.json({ success: true, eventId: result.lastID });
   } catch (err) {
     console.error(err);
@@ -376,7 +704,51 @@ app.post('/api/events', async (req, res) => {
   }
 });
 
+// Convert any plain-text PINs (e.g. from dummy-data/setup.sh or an older version) to hashes,
+// and refuse to start if PINs were hashed with a pepper we no longer have.
+async function migratePins() {
+  const rows = await dbAll(`SELECT id, pin FROM volunteers`);
+
+  if (!hasPepper() && rows.some((r) => isPeppered(r.pin))) {
+    throw new Error(
+      'Some PINs were hashed with PIN_PEPPER, but PIN_PEPPER is not set. ' +
+        'Start the server with the same PIN_PEPPER as before.'
+    );
+  }
+
+  const plain = rows.filter((r) => !isHashed(r.pin));
+  if (!plain.length) return;
+
+  console.log(`Hashing ${plain.length} plain-text PIN(s)...`);
+  const hashes = await hashPins(plain.map((r) => r.pin));
+  await dbRun('BEGIN');
+  try {
+    for (let i = 0; i < plain.length; i++) {
+      await dbRun(`UPDATE volunteers SET pin = ? WHERE id = ?`, [hashes[i], plain[i].id]);
+    }
+    await dbRun('COMMIT');
+  } catch (e) {
+    await dbRun('ROLLBACK');
+    throw e;
+  }
+  console.log('PINs hashed.');
+}
+
 // Start server
-app.listen(PORT, () => {
+migratePins()
+  .then(() => app.listen(PORT, () => {
   console.log(`Server running on http://localhost:${PORT}`);
-});
+  console.log(`Using local date ${localToday()} for "today's events"`);
+  if (!ADMIN_PASSWORD) {
+    console.warn('WARNING: ADMIN_PASSWORD is not set, so the admin dashboard is disabled.');
+    console.warn('         Start with: ADMIN_PASSWORD=yourpassword npm start');
+  }
+  if (!hasPepper()) {
+    console.warn('NOTE: PIN_PEPPER is not set. PINs are hashed, but a stolen database could still be');
+    console.warn('      brute-forced (only 10,000 possible PINs). See README "PIN hashing".');
+  }
+}))
+  .catch((err) => {
+    console.error('Startup failed:', err.message);
+    process.exit(1);
+  });

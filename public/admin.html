@@ -7,115 +7,205 @@
   <link rel="stylesheet" href="/css/admin.css">
 </head>
 <body>
-  <div id="admin-app">
-    <div class="sidebar">
-      <h1>🎣 Admin</h1>
-      <nav>
-        <button
-          v-for="tab in tabs"
-          :key="tab.id"
-          @click="currentTab = tab.id"
-          :class="{ active: currentTab === tab.id }"
-          class="nav-btn"
-        >
-          {{ tab.label }}
-        </button>
-      </nav>
+  <div id="admin-app" v-cloak>
+    <!-- Login -->
+    <div v-if="!user" class="login-screen">
+      <form class="login-box" @submit.prevent="doLogin">
+        <h1>🎣 Staff Login</h1>
+        <div class="form-group">
+          <label>Username:</label>
+          <input v-model="login.username" type="text" autocomplete="username" required />
+        </div>
+        <div class="form-group">
+          <label>Password:</label>
+          <input v-model="login.password" type="password" autocomplete="current-password" required />
+        </div>
+        <p v-if="loginError" class="error-text">{{ loginError }}</p>
+        <button type="submit" class="btn-primary">Log In</button>
+      </form>
     </div>
 
-    <div class="main-content">
-      <!-- Export Check-ins -->
-      <div v-if="currentTab === 'export'" class="tab-content">
-        <h2>Export Check-ins</h2>
-        <div class="form-group">
-          <label>Start Date:</label>
-          <input v-model="exportFilter.startDate" type="date" />
+    <template v-else>
+      <div class="sidebar">
+        <h1>🎣 Admin</h1>
+        <nav>
+          <button
+            v-for="tab in tabs"
+            :key="tab.id"
+            @click="currentTab = tab.id"
+            :class="{ active: currentTab === tab.id }"
+            class="nav-btn"
+          >
+            {{ tab.label }}
+          </button>
+        </nav>
+        <div class="user-box">
+          Logged in as <strong>{{ user.username }}</strong>
+          <button @click="logout" class="nav-btn">Log out</button>
         </div>
-        <div class="form-group">
-          <label>End Date:</label>
-          <input v-model="exportFilter.endDate" type="date" />
-        </div>
-        <button @click="exportCSV" class="btn-primary">Download CSV</button>
       </div>
 
-      <!-- Import Volunteers -->
-      <div v-if="currentTab === 'import'" class="tab-content">
-        <h2>Import Volunteers</h2>
-        <p class="help-text">
-          Paste CSV data with columns: name, phone, pin (optional)
-        </p>
-        <textarea
-          v-model="importData"
-          placeholder="name,phone,pin&#10;John Doe,555-1234,1234&#10;Jane Smith,555-5678"
-          class="csv-textarea"
-        ></textarea>
-        <button @click="importVolunteers" class="btn-primary">Import</button>
-        <p v-if="importMessage" class="message">{{ importMessage }}</p>
-      </div>
+      <div class="main-content">
+        <!-- Export Check-ins -->
+        <div v-if="currentTab === 'export'" class="tab-content">
+          <h2>Export Check-ins</h2>
+          <div class="form-group">
+            <label>Start Date:</label>
+            <input v-model="exportFilter.startDate" type="date" />
+          </div>
+          <div class="form-group">
+            <label>End Date:</label>
+            <input v-model="exportFilter.endDate" type="date" />
+          </div>
+          <button @click="exportCSV" class="btn-primary">Download CSV</button>
+        </div>
 
-      <!-- Add Event -->
-      <div v-if="currentTab === 'events'" class="tab-content">
-        <h2>Add Event</h2>
-        <div class="form-group">
-          <label>Event Name:</label>
-          <input v-model="newEvent.name" type="text" />
-        </div>
-        <div class="form-group">
-          <label>Event Date:</label>
-          <input v-model="newEvent.eventDate" type="date" />
-        </div>
-        <div class="form-group">
-          <label>Description (optional):</label>
-          <input v-model="newEvent.description" type="text" />
-        </div>
-        <div class="form-group">
-          <label>Season (optional):</label>
-          <input v-model="newEvent.season" type="text" placeholder="e.g., Fall 2024" />
-        </div>
-        <button @click="addEvent" class="btn-primary">Add Event</button>
-      </div>
+        <!-- Import Volunteers -->
+        <div v-if="currentTab === 'import'" class="tab-content">
+          <h2>Import Volunteers</h2>
+          <p class="help-text">
+            Paste CSV data with a header row: <code>name,phone,pin</code> (phone and pin optional).
+            Names with commas should be in quotes. If there's no PIN, it uses the last 4 digits of
+            the phone number, or a random PIN if there's no phone. People already in the system
+            (same name and phone) are skipped.
+          </p>
+          <textarea
+            v-model="importData"
+            placeholder="name,phone,pin&#10;John Doe,555-1234,1234&#10;&quot;Smith, Jane&quot;,555-5678,"
+            class="csv-textarea"
+          ></textarea>
+          <button @click="importVolunteers" class="btn-primary">Import</button>
 
-      <!-- Manual Check-in -->
-      <div v-if="currentTab === 'manual'" class="tab-content">
-        <h2>Manual Check-in / Correction</h2>
-        <div class="form-group">
-          <label>Volunteer:</label>
-          <input
-            v-model="manualCheckin.volunteerSearch"
-            @input="searchVolunteersAdmin"
-            type="text"
-            placeholder="Search volunteer..."
-          />
-          <div v-if="volunteerSearchResults.length" class="search-results">
-            <button
-              v-for="vol in volunteerSearchResults"
-              :key="vol.id"
-              @click="manualCheckin.volunteerId = vol.id; manualCheckin.volunteerSearch = vol.name"
-              class="result-btn"
-            >
-              {{ vol.name }}
-            </button>
+          <div v-if="importResult" class="message">
+            ✓ Imported {{ importResult.inserted }} volunteer(s).
+            <div v-if="importResult.generatedPins.length" class="result-section">
+              <strong>Random PINs were created for these people (no phone number). Write them down:</strong>
+              <ul>
+                <li v-for="g in importResult.generatedPins" :key="g.name">{{ g.name }}: {{ g.pin }}</li>
+              </ul>
+            </div>
+            <div v-if="importResult.skipped.length" class="result-section">
+              <strong>Skipped {{ importResult.skipped.length }} row(s):</strong>
+              <ul>
+                <li v-for="s in importResult.skipped" :key="s.line">
+                  Line {{ s.line }}<span v-if="s.name"> ({{ s.name }})</span>: {{ s.reason }}
+                </li>
+              </ul>
+            </div>
           </div>
         </div>
-        <div class="form-group">
-          <label>Event:</label>
-          <select v-model="manualCheckin.eventId">
-            <option value="">Select event...</option>
-            <option v-for="event in allEvents" :key="event.id" :value="event.id">
-              {{ event.name }} ({{ event.event_date }})
-            </option>
-          </select>
+
+        <!-- Add Volunteer / Reset PIN -->
+        <div v-if="currentTab === 'volunteers'" class="tab-content">
+          <h2>Add Volunteer</h2>
+          <p class="help-text">For walk-ups who aren't on the list. After adding, use Manual Check-in, or they can check in at the kiosk.</p>
+          <div class="form-group">
+            <label>Name:</label>
+            <input v-model="newVolunteer.name" type="text" />
+          </div>
+          <div class="form-group">
+            <label>Phone (optional):</label>
+            <input v-model="newVolunteer.phone" type="tel" />
+          </div>
+          <div class="form-group">
+            <label>PIN (optional, 4 digits):</label>
+            <input v-model="newVolunteer.pin" type="text" inputmode="numeric" maxlength="4"
+                   placeholder="Defaults to last 4 of phone, or random" />
+          </div>
+          <button @click="addVolunteer" class="btn-primary">Add Volunteer</button>
+
+          <h2 class="section-gap">Reset PIN / Unlock</h2>
+          <p class="help-text">Use this when a volunteer forgot their PIN or got locked out after too many wrong tries.</p>
+          <div class="form-group">
+            <label>Volunteer:</label>
+            <input v-model="pinReset.search" @input="searchForPinReset" type="text" placeholder="Search by name or phone..." />
+            <div v-if="pinReset.results.length" class="search-results">
+              <button
+                v-for="vol in pinReset.results"
+                :key="vol.id"
+                @click="selectForPinReset(vol)"
+                class="result-btn"
+              >
+                {{ vol.name }} <span class="muted">{{ vol.phone }}</span>
+                <span v-if="vol.locked" class="badge-locked">locked</span>
+              </button>
+            </div>
+          </div>
+          <div v-if="pinReset.selected" class="form-group">
+            <label>New PIN (optional, 4 digits):</label>
+            <input v-model="pinReset.pin" type="text" inputmode="numeric" maxlength="4" placeholder="Leave blank for a random PIN" />
+          </div>
+          <button v-if="pinReset.selected" @click="resetPin" class="btn-primary">
+            Reset PIN for {{ pinReset.selected.name }}
+          </button>
+
+          <p v-if="volunteerMessage" class="message">{{ volunteerMessage }}</p>
         </div>
-        <div class="form-group">
-          <label>Notes (optional):</label>
-          <textarea v-model="manualCheckin.notes" placeholder="Why was this corrected?"></textarea>
+
+        <!-- Add Event -->
+        <div v-if="currentTab === 'events'" class="tab-content">
+          <h2>Add Event</h2>
+          <div class="form-group">
+            <label>Event Name:</label>
+            <input v-model="newEvent.name" type="text" />
+          </div>
+          <div class="form-group">
+            <label>Event Date:</label>
+            <input v-model="newEvent.eventDate" type="date" />
+          </div>
+          <div class="form-group">
+            <label>Description (optional):</label>
+            <input v-model="newEvent.description" type="text" />
+          </div>
+          <div class="form-group">
+            <label>Season (optional):</label>
+            <input v-model="newEvent.season" type="text" placeholder="e.g., Fall 2026" />
+          </div>
+          <button @click="addEvent" class="btn-primary">Add Event</button>
         </div>
-        <button @click="manualCheckIn" class="btn-primary">Check In</button>
+
+        <!-- Manual Check-in -->
+        <div v-if="currentTab === 'manual'" class="tab-content">
+          <h2>Manual Check-in / Correction</h2>
+          <div class="form-group">
+            <label>Volunteer:</label>
+            <input
+              v-model="manualCheckin.volunteerSearch"
+              @input="onManualSearchInput"
+              type="text"
+              placeholder="Search by name or phone..."
+            />
+            <div v-if="volunteerSearchResults.length" class="search-results">
+              <button
+                v-for="vol in volunteerSearchResults"
+                :key="vol.id"
+                @click="selectManualVolunteer(vol)"
+                class="result-btn"
+              >
+                {{ vol.name }} <span class="muted">{{ vol.phone }}</span>
+              </button>
+            </div>
+          </div>
+          <div class="form-group">
+            <label>Event:</label>
+            <select v-model="manualCheckin.eventId">
+              <option value="">Select event...</option>
+              <option v-for="event in allEvents" :key="event.id" :value="event.id">
+                {{ isToday(event.event_date) ? '★ TODAY: ' : '' }}{{ event.name }} ({{ event.event_date }})
+              </option>
+            </select>
+          </div>
+          <div class="form-group">
+            <label>Notes (optional):</label>
+            <textarea v-model="manualCheckin.notes" placeholder="Why was this corrected?"></textarea>
+          </div>
+          <button @click="manualCheckIn" class="btn-primary">Check In</button>
+        </div>
       </div>
-    </div>
+    </template>
   </div>
 
-  <script src="https://unpkg.com/vue@3/dist/vue.global.js"></script>
+  <script src="/vendor/vue.global.prod.js"></script>
   <script src="/js/admin.js"></script>
 </body>
 </html>

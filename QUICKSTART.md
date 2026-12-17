@@ -29,13 +29,17 @@ This creates 7 tables: `volunteers`, `events`, `checkins`, `pin_attempts`, `user
 ## 3. Start the Server
 
 ```bash
-npm start
+npm run setup-demo                     # optional: demo volunteers, events, staff users
+ADMIN_PASSWORD=choose-a-password npm start
 ```
 
 **Output:**
 ```
 Server running on http://localhost:3000
+Using local date YYYY-MM-DD for "today's events"
 ```
+
+Without `ADMIN_PASSWORD` the check-in page works but the admin dashboard is disabled.
 
 ## 4. Access the App
 
@@ -54,6 +58,8 @@ Landing page where volunteers:
 ```
 http://localhost:3000/admin.html
 ```
+
+Log in with a staff username (e.g. `admin_sarah` from the demo data) and the `ADMIN_PASSWORD`.
 
 Staff-only features:
 - **Export Check-ins:** Download CSV with date range filter

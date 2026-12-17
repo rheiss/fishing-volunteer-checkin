@@ -1,7 +1,11 @@
 #!/bin/bash
-# Setup script to import dummy data into the database
+# Setup script to import dummy data into the database.
+# Safe to run more than once: existing volunteers, events and users are skipped.
 
 set -e
+
+# Run from the project root no matter where the script is called from
+cd "$(dirname "$0")/.."
 
 DB_PATH="data/checkin.db"
 
@@ -16,33 +20,41 @@ if [ ! -f "$DB_PATH" ]; then
 fi
 
 echo "📥 Importing volunteers..."
-sqlite3 "$DB_PATH" << EOF
+sqlite3 "$DB_PATH" << 'SQL'
+DROP TABLE IF EXISTS temp_volunteers;
 .mode csv
 .import dummy-data/volunteers.csv temp_volunteers
+.mode list
 INSERT INTO volunteers (name, phone, pin)
-SELECT name, phone, 
-       CASE WHEN pin = '' THEN SUBSTR(phone, -4) ELSE pin END
-FROM temp_volunteers;
+SELECT t.name, NULLIF(t.phone, ''),
+       CASE WHEN t.pin = '' THEN SUBSTR(REPLACE(REPLACE(t.phone, '-', ''), ' ', ''), -4)
+            ELSE SUBSTR('0000' || t.pin, -4) END
+FROM temp_volunteers t
+WHERE t.name <> ''
+  AND NOT EXISTS (
+    SELECT 1 FROM volunteers v
+    WHERE lower(v.name) = lower(t.name) AND IFNULL(v.phone, '') = t.phone
+  );
+SELECT '✓ Added ' || changes() || ' new volunteer(s)';
 DROP TABLE temp_volunteers;
-EOF
-echo "✓ Imported 36 volunteers"
+SQL
 
 echo ""
 echo "📅 Creating events..."
 sqlite3 "$DB_PATH" < dummy-data/events.sql
-echo "✓ Created 12 events (2 for today)"
+echo "✓ Events ready (2 for today; existing ones skipped)"
 
 echo ""
 echo "👥 Creating users..."
 sqlite3 "$DB_PATH" < dummy-data/users.sql
-echo "✓ Created 1 admin + 2 coordinators"
+echo "✓ Users ready: admin_sarah, coord_james, coord_michelle"
 
 echo ""
 echo "=================================================="
 echo "✅ Setup complete!"
 echo ""
 echo "Quick test:"
-echo "  $ npm start"
+echo "  $ ADMIN_PASSWORD=changeme npm start"
 echo "  Then visit: http://localhost:3000"
 echo ""
 echo "To test check-in:"
@@ -53,14 +65,14 @@ echo "  4. See success confirmation"
 echo ""
 echo "To test admin:"
 echo "  1. Visit: http://localhost:3000/admin.html"
-echo "  2. Go to Export Check-ins tab"
-echo "  3. Download CSV (will be empty until someone checks in)"
+echo "  2. Log in as admin_sarah with the ADMIN_PASSWORD you started the server with"
+echo "  3. Export Check-ins tab -> Download CSV (empty until someone checks in)"
 echo ""
 echo "Database stats:"
-sqlite3 "$DB_PATH" << EOF
+sqlite3 "$DB_PATH" << 'SQL'
 SELECT 'Volunteers:' as stat, COUNT(*) as count FROM volunteers
 UNION ALL
 SELECT 'Events:', COUNT(*) FROM events
 UNION ALL
 SELECT 'Users:', COUNT(*) FROM users;
-EOF
+SQL

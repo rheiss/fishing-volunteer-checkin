@@ -249,3 +249,79 @@ body {
     font-size: 20px;
   }
 }
+
+/* Login, account and result styles */
+[v-cloak] {
+  display: none;
+}
+
+.login-screen {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  min-height: 100vh;
+  background: linear-gradient(135deg, var(--primary) 0%, var(--secondary) 100%);
+  padding: 20px;
+}
+
+.login-box {
+  background: white;
+  border-radius: 12px;
+  padding: 30px;
+  width: 100%;
+  max-width: 360px;
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.2);
+}
+
+.login-box h1 {
+  font-size: 22px;
+  margin-bottom: 20px;
+  text-align: center;
+  color: var(--text);
+}
+
+.login-box .btn-primary {
+  width: 100%;
+}
+
+.error-text {
+  color: var(--danger);
+  font-size: 14px;
+  margin-bottom: 12px;
+}
+
+.user-box {
+  margin-top: 30px;
+  font-size: 13px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.section-gap {
+  margin-top: 40px;
+}
+
+.result-section {
+  margin-top: 10px;
+}
+
+.result-section ul {
+  margin: 6px 0 0 20px;
+}
+
+.muted {
+  color: var(--light-text);
+  font-size: 12px;
+  margin-left: 6px;
+}
+
+.badge-locked {
+  background: var(--danger);
+  color: white;
+  font-size: 11px;
+  border-radius: 4px;
+  padding: 1px 6px;
+  margin-left: 6px;
+}

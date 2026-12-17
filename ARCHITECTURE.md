@@ -202,33 +202,34 @@ START (Admin Dashboard)
 - `dbAll()` — promise wrapper for multi-row SELECT
 
 **Middleware:**
-- CORS enabled
-- Body parser (JSON + urlencoded)
+- JSON body parsing (same-origin only, no CORS)
+- `requireAdmin` — bearer-token check on all admin endpoints
 - Static file serving (`/public`)
 
 **Key Dependencies:**
 - `sqlite3` — database driver
 - `express` — web framework
-- `cors` — cross-origin requests
 - `fuse.js` — fuzzy name search
 - `csv-stringify` — CSV generation
 
 ## Security Considerations
 
 ### Current Implementation (MVP)
-- PINs stored in plain text
-- No authentication on API
+- PINs hashed with scrypt + per-PIN salt, optional PIN_PEPPER secret (lib/pin.js)
+- Admin endpoints require login (username + shared ADMIN_PASSWORD); kiosk check-in requires a PIN-verified token
+- PINs and phone numbers are never sent to the kiosk
 - No HTTPS (local dev only)
 - Relies on "air gap" security (not public internet)
 
 ### For Production Deployment
-- [ ] Add user authentication on `/admin.html` endpoints
-- [ ] Hash PINs with bcrypt
+- [x] Authentication on admin endpoints (shared password)
+- [ ] Per-user passwords
+- [x] Hash PINs (scrypt + optional pepper)
 - [ ] Use HTTPS with valid certificate
 - [ ] Implement role-based access control (admin vs. coordinator)
-- [ ] Rate limiting on PIN verification endpoint
+- [x] PIN lockout after 5 failures per hour; admin login rate limit
 - [ ] SQL injection prevention (use parameterized queries — already done)
-- [ ] CORS whitelist (currently allows all origins)
+- [x] CORS removed (same-origin only)
 - [ ] Database backup encryption
 
 ## Performance Notes

@@ -110,7 +110,7 @@ Admin dashboard: export CSV, add events, correct check-ins.
 **PIN Management**
 - Default: last 4 digits of phone (easy to remember)
 - Can be overridden by staff via admin dashboard
-- Not hashed in MVP (plain text for simplicity)
+- Hashed with scrypt (plus optional PIN_PEPPER secret)
 
 **Check-in Validation**
 - UNIQUE constraint on (volunteer_id, event_id) prevents race conditions
@@ -130,7 +130,7 @@ Admin dashboard: export CSV, add events, correct check-ins.
 ## 🛠 Technology Stack
 
 **Frontend:**
-- Vue.js 3 (via CDN, no build step needed)
+- Vue.js 3 (bundled locally in public/vendor, no build step or internet needed)
 - Responsive CSS (mobile-first, portrait optimized)
 - Fuse.js for fuzzy name search
 
@@ -156,15 +156,13 @@ Admin dashboard: export CSV, add events, correct check-ins.
 
 **MVP (Current):**
 - Air-gap security (local network only)
-- PINs in plain text (acceptable for internal event)
-- No authentication on API
+- PINs hashed with scrypt (set PIN_PEPPER for full protection)
+- Admin endpoints require login (shared ADMIN_PASSWORD); PINs never sent to the browser
 
 **For Production Deployment:**
-- Hash PINs with bcrypt
-- Add user authentication on admin endpoints
+- Per-user admin passwords
 - Use HTTPS with valid certificate
 - Implement role-based access control
-- Rate limiting on PIN endpoint
 - Database backup encryption
 
 ## 🚢 Deployment Options
@@ -233,7 +231,7 @@ If you want to extend this:
 
 1. **Install dependencies:** `npm install`
 2. **Initialize database:** `npm run init-db`
-3. **Start server:** `npm start`
+3. **Start server:** `ADMIN_PASSWORD=... npm start`
 4. **Import volunteers:** Use CSV from your members DB
 5. **Create events:** Add fishing event dates
 6. **Test:** Try a check-in flow

@@ -48,9 +48,18 @@ npm install
 # Initialize database
 npm run init-db
 
-# Start server
-npm start
+# (Optional) load demo volunteers, events and staff users
+npm run setup-demo
+
+# Start server (ADMIN_PASSWORD is required for the admin dashboard)
+ADMIN_PASSWORD=choose-a-password npm start
 ```
+
+Staff log in to the admin dashboard with a username from the `users` table and the shared
+`ADMIN_PASSWORD`. If `ADMIN_PASSWORD` isn't set, the admin dashboard is disabled.
+
+"Today" is based on the server's local time zone. If the server runs in a different time zone
+from the event, set `TZ`, e.g. `TZ=America/Los_Angeles ADMIN_PASSWORD=... npm start`.
 
 The application will be available at:
 - **Check-in page:** http://localhost:3000
@@ -143,99 +152,103 @@ created_at (DATETIME)
 
 ## API Endpoints
 
-### Volunteer Management
-
-**GET /api/volunteers/search?q=<query>**
-- Search volunteers with fuzzy matching
-- Returns array of matching volunteers
-
-**GET /api/volunteers/:id**
-- Get volunteer details (name, PIN)
-- Returns volunteer object
-
-**POST /api/volunteers/:id/verify-pin**
-- Verify PIN for a volunteer
-- Request: `{ pin: "1234" }`
-- Response: `{ success: true, volunteer: {...} }` or error
-- Tracks failed attempts; locks out after 5 failures
-
-**POST /api/import/volunteers**
-- Bulk import volunteers from CSV
-- Content-Type: `text/plain` (CSV text)
-- CSV format: `name,phone,pin` (pin optional, defaults to last 4 phone digits)
-
-### Check-in Management
+### Public (check-in kiosk)
 
 **GET /api/events/today**
-- Get today's events (by date)
-- Returns array of events
+- Today's active events (server's local date)
+
+**GET /api/volunteers/search?q=<query>**
+- Fuzzy name search, up to 10 results
+- Returns only `id` and `name` (never phone or PIN); returns nothing for queries under 2 characters
+
+**POST /api/volunteers/:id/verify-pin**
+- Request: `{ pin: "1234" }`
+- Response: `{ success: true, token, volunteer: { id, name } }`
+- 5 wrong PINs in an hour locks the volunteer out until staff reset it
 
 **POST /api/checkins**
-- Record a check-in
-- Request: `{ volunteerId, eventId, checkedInByUserId }`
-- Response: `{ success: true, checkinId }`
-- Prevents duplicate check-ins (UNIQUE constraint)
+- Request: `{ token, eventId }` (token comes from verify-pin, valid 10 minutes, single use)
+- Only events dated today can be checked in to
+- 409 if already checked in
 
-**POST /api/checkins/manual**
-- Manual check-in or correction (staff only)
-- Request: `{ volunteerId, eventId, checkedInByUserId, notes }`
-- Response: `{ success: true, action: 'created' | 'updated' }`
-- Logs action to audit_log table
+### Admin (require `Authorization: Bearer <token>` from login)
 
-**GET /api/events/:eventId/checkins**
-- Get all check-ins for an event
-- Returns array of check-ins with volunteer names and times
+**POST /api/admin/login** `{ username, password }` → `{ token, user }`
+**POST /api/admin/logout**, **GET /api/admin/me**
 
-### Events
+**GET /api/admin/events** — all active events, newest first
+**GET /api/admin/volunteers/search?q=** — search by name or phone; includes phone and lockout status
+**POST /api/admin/volunteers** `{ name, phone?, pin? }` — add one volunteer; returns their PIN
+**POST /api/admin/volunteers/:id/reset-pin** `{ pin? }` — set (or randomize) PIN and clear lockout
 
-**POST /api/events**
-- Create a new event
-- Request: `{ name, eventDate, description, season }`
-- Response: `{ success: true, eventId }`
+**POST /api/import/volunteers**
+- Content-Type: `text/plain` (CSV text with header row `name,phone,pin`)
+- Quoted fields are supported; duplicates (same name + phone) are skipped
+- Response: `{ inserted, skipped: [{ line, name, reason }], generatedPins: [{ name, pin }] }`
 
-### Exports
+**POST /api/checkins/manual** `{ volunteerId, eventId, notes }`
+- Manual check-in or correction for any event date; logged to audit_log with the logged-in staff member
+
+**GET /api/events/:eventId/checkins** — check-ins for one event
+
+**POST /api/events** `{ name, eventDate, description, season }`
 
 **GET /api/export/checkins?startDate=YYYY-MM-DD&endDate=YYYY-MM-DD**
-- Export check-ins as CSV (with optional date range)
-- Returns CSV file download
-- Columns: Volunteer Name, Event, Event Date, Check-in Time, Check-in Type
+- CSV columns: Volunteer Name, Event, Event Date, Check-in Time (local), Check-in Type, Staff, Notes
 
 ## Workflow
 
 ### For Volunteers (Mobile)
 
 1. Scan QR code → lands on http://localhost:3000
-2. **Search** for name (fuzzy match) or ask staff for manual entry
+2. **Search** for name (fuzzy match); if not listed, staff add them in the admin dashboard
 3. **Enter PIN** (last 4 digits of phone, or custom if set by staff)
 4. **Confirm event** (defaults to today's event if only one)
-5. **Success!** See confirmation with timestamp
+5. **Success!** See confirmation with timestamp; the kiosk returns to the start after 10 seconds
+   (or after 90 seconds of no activity at any step)
 
 ### For Staff (Admin Dashboard)
 
-1. Navigate to http://localhost:3000/admin.html
+1. Navigate to http://localhost:3000/admin.html and log in
 2. **Export Check-ins:** Select date range, download CSV
 3. **Import Volunteers:** Paste CSV data from members database
-4. **Add Event:** Create a new fishing event date
-5. **Manual Check-in:** Correct a check-in or add one for someone who forgot
+4. **Add Volunteer / Reset PIN:** Add a walk-up, or reset a forgotten PIN / unlock a locked-out volunteer
+5. **Add Event:** Create a new fishing event date
+6. **Manual Check-in:** Correct a check-in or add one for someone who forgot (any event date)
 
 ## Security Considerations
 
 ### PIN Management
-- PINs default to last 4 digits of phone (simple to remember)
-- Stored in plain text in database (not hashed) for MVP
-- **Future:** Hash pins with bcrypt or similar for production
+- PINs default to last 4 digits of phone (simple to remember); volunteers with no phone get a random PIN
+- PINs are never sent to the browser
+- Stored hashed (see **PIN hashing** below)
+
+### PIN hashing
+- PINs are hashed with **scrypt** (built into Node) with a random salt per PIN: see `lib/pin.js`
+- On startup the server hashes any plain-text PINs it finds (e.g. from `npm run setup-demo`)
+- Because there are only 10,000 possible 4-digit PINs, a salted hash alone can still be brute-forced by
+  someone who steals the database file. Set **`PIN_PEPPER`** (a long random secret, kept outside the
+  database) to prevent that:
+  ```bash
+  PIN_PEPPER=$(openssl rand -hex 32)   # generate once, store it somewhere safe
+  ```
+- **Set `PIN_PEPPER` before the first start if you can.** PINs hashed earlier are upgraded one by one
+  as each volunteer next checks in.
+- **Never lose or change `PIN_PEPPER`.** If it is missing, the server refuses to start; if it is lost,
+  every PIN must be reset by staff.
+- Staff can no longer look up a PIN, only reset it (Admin -> Add Volunteer / Reset PIN)
 
 ### Lockout
 - After 5 failed PIN attempts, volunteer is locked out for 1 hour
 - Prevents brute-force attacks
-- Staff can override via manual check-in
+- Staff can unlock with **Reset PIN**, or check the person in with Manual Check-in
 
 ### Audit Log
-- Every manual check-in and correction logs who did it and when
+- Self check-ins, manual check-ins, corrections, PIN resets, imports and new events are logged with who did it and when
 - Use for dispute resolution and accountability
 
 ### Offline Support
-- Currently requires internet (hits API)
+- Needs a network connection to the server; Vue is bundled locally in `public/vendor/`, so no internet/CDN is required
 - **Future:** Add service worker for offline mode with sync
 
 ## Deployment
@@ -248,10 +261,10 @@ npm start
 ### Production
 1. Set `NODE_ENV=production`
 2. Use a process manager (PM2, systemd)
-3. Add authentication middleware for `/admin.html` endpoints
-4. Use HTTPS with valid certificate
+3. Set a strong `ADMIN_PASSWORD` (and `TZ` if the server isn't in the event's time zone)
+4. Use HTTPS with valid certificate (the admin password and PINs travel over the network)
 5. Database backups before season end
-6. Implement user authentication (see `users` table)
+6. **Future:** per-user passwords instead of one shared admin password
 
 Example PM2 config:
 ```bash
@@ -309,7 +322,7 @@ cp data/checkin.db data/checkin.db.backup.$(date +%Y%m%d)
 ## Future Enhancements
 
 - [ ] User authentication & role-based access
-- [ ] Hashed PIN storage (bcrypt)
+- [x] Hashed PIN storage (scrypt + optional pepper)
 - [ ] Multi-location support
 - [ ] Mobile app (native iOS/Android)
 - [ ] QR code generation (event-specific or volunteer-specific)
