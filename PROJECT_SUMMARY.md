@@ -73,7 +73,7 @@ Total: ~2,400 lines of code + documentation
 ### 1. Install & Run (5 minutes)
 
 ```bash
-cd /Users/rickheiss/development/fishing-volunteer-checkin
+cd fishing-volunteer-checkin
 npm install
 npm run init-db
 npm start

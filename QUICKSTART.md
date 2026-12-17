@@ -5,7 +5,7 @@ Get the fishing volunteer check-in system running in 5 minutes.
 ## 1. Install Dependencies
 
 ```bash
-cd /Users/rickheiss/development/fishing-volunteer-checkin
+cd fishing-volunteer-checkin
 npm install
 ```
 

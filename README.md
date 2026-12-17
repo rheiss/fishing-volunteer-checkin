@@ -40,7 +40,7 @@ A mobile-first web application for managing volunteer check-ins at fishing event
 ### Installation
 
 ```bash
-cd /Users/rickheiss/development/fishing-volunteer-checkin
+cd fishing-volunteer-checkin
 
 # Install dependencies
 npm install
