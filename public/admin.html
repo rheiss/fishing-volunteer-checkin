@@ -1,0 +1,121 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Admin Dashboard</title>
+  <link rel="stylesheet" href="/css/admin.css">
+</head>
+<body>
+  <div id="admin-app">
+    <div class="sidebar">
+      <h1>🎣 Admin</h1>
+      <nav>
+        <button
+          v-for="tab in tabs"
+          :key="tab.id"
+          @click="currentTab = tab.id"
+          :class="{ active: currentTab === tab.id }"
+          class="nav-btn"
+        >
+          {{ tab.label }}
+        </button>
+      </nav>
+    </div>
+
+    <div class="main-content">
+      <!-- Export Check-ins -->
+      <div v-if="currentTab === 'export'" class="tab-content">
+        <h2>Export Check-ins</h2>
+        <div class="form-group">
+          <label>Start Date:</label>
+          <input v-model="exportFilter.startDate" type="date" />
+        </div>
+        <div class="form-group">
+          <label>End Date:</label>
+          <input v-model="exportFilter.endDate" type="date" />
+        </div>
+        <button @click="exportCSV" class="btn-primary">Download CSV</button>
+      </div>
+
+      <!-- Import Volunteers -->
+      <div v-if="currentTab === 'import'" class="tab-content">
+        <h2>Import Volunteers</h2>
+        <p class="help-text">
+          Paste CSV data with columns: name, phone, pin (optional)
+        </p>
+        <textarea
+          v-model="importData"
+          placeholder="name,phone,pin&#10;John Doe,555-1234,1234&#10;Jane Smith,555-5678"
+          class="csv-textarea"
+        ></textarea>
+        <button @click="importVolunteers" class="btn-primary">Import</button>
+        <p v-if="importMessage" class="message">{{ importMessage }}</p>
+      </div>
+
+      <!-- Add Event -->
+      <div v-if="currentTab === 'events'" class="tab-content">
+        <h2>Add Event</h2>
+        <div class="form-group">
+          <label>Event Name:</label>
+          <input v-model="newEvent.name" type="text" />
+        </div>
+        <div class="form-group">
+          <label>Event Date:</label>
+          <input v-model="newEvent.eventDate" type="date" />
+        </div>
+        <div class="form-group">
+          <label>Description (optional):</label>
+          <input v-model="newEvent.description" type="text" />
+        </div>
+        <div class="form-group">
+          <label>Season (optional):</label>
+          <input v-model="newEvent.season" type="text" placeholder="e.g., Fall 2024" />
+        </div>
+        <button @click="addEvent" class="btn-primary">Add Event</button>
+      </div>
+
+      <!-- Manual Check-in -->
+      <div v-if="currentTab === 'manual'" class="tab-content">
+        <h2>Manual Check-in / Correction</h2>
+        <div class="form-group">
+          <label>Volunteer:</label>
+          <input
+            v-model="manualCheckin.volunteerSearch"
+            @input="searchVolunteersAdmin"
+            type="text"
+            placeholder="Search volunteer..."
+          />
+          <div v-if="volunteerSearchResults.length" class="search-results">
+            <button
+              v-for="vol in volunteerSearchResults"
+              :key="vol.id"
+              @click="manualCheckin.volunteerId = vol.id; manualCheckin.volunteerSearch = vol.name"
+              class="result-btn"
+            >
+              {{ vol.name }}
+            </button>
+          </div>
+        </div>
+        <div class="form-group">
+          <label>Event:</label>
+          <select v-model="manualCheckin.eventId">
+            <option value="">Select event...</option>
+            <option v-for="event in allEvents" :key="event.id" :value="event.id">
+              {{ event.name }} ({{ event.event_date }})
+            </option>
+          </select>
+        </div>
+        <div class="form-group">
+          <label>Notes (optional):</label>
+          <textarea v-model="manualCheckin.notes" placeholder="Why was this corrected?"></textarea>
+        </div>
+        <button @click="manualCheckIn" class="btn-primary">Check In</button>
+      </div>
+    </div>
+  </div>
+
+  <script src="https://unpkg.com/vue@3/dist/vue.global.js"></script>
+  <script src="/js/admin.js"></script>
+</body>
+</html>
