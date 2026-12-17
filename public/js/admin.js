@@ -49,7 +49,9 @@ const adminApp = createApp({
       staff: [],
       staffMessage: '',
       staffError: '',
-      newStaff: { username: '', password: '' },
+      newStaff: { username: '', email: '', password: '' },
+      editFor: null,
+      editStaff: { username: '', email: '' },
       resetFor: null,
       resetPassword: '',
       pwChange: { current: '', next: '', confirm: '' },
@@ -383,11 +385,21 @@ const adminApp = createApp({
     staffNotice(message) {
       this.staffError = '';
       this.staffMessage = message;
+      this.revealStaffMessage();
     },
 
     staffFail(message) {
       this.staffMessage = '';
       this.staffError = message;
+      this.revealStaffMessage();
+    },
+
+    // The message box is at the top of the tab; make sure it's visible after an action lower down
+    revealStaffMessage() {
+      this.$nextTick(() => {
+        const el = document.querySelector('.staff-feedback');
+        if (el) el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      });
     },
 
     async loadStaff() {
@@ -420,14 +432,44 @@ const adminApp = createApp({
             ? `✓ Added coordinator "${data.username}". Their password is: ${data.password}`
             : `✓ Added coordinator "${data.username}" with the password you entered.`
         );
-        this.newStaff = { username: '', password: '' };
+        this.newStaff = { username: '', email: '', password: '' };
         this.loadStaff();
       } catch (error) {
         this.staffFail(error.message || 'Failed to add staff member');
       }
     },
 
+    startEdit(member) {
+      this.resetFor = null;
+      this.editFor = member;
+      this.editStaff = { username: member.username, email: member.email || '' };
+    },
+
+    async saveEdit() {
+      const member = this.editFor;
+      if (!member) return;
+      try {
+        const response = await this.api(`/admin/staff/${member.id}`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(this.editStaff),
+        });
+        const data = await this.readJson(response);
+        if (!response.ok) {
+          this.staffFail(data.error || 'Failed to save');
+          return;
+        }
+        if (member.username === this.user.username) this.user.username = data.user.username;
+        this.staffNotice(`✓ Saved changes to "${data.user.username}".`);
+        this.editFor = null;
+        this.loadStaff();
+      } catch (error) {
+        this.staffFail(error.message || 'Failed to save');
+      }
+    },
+
     startReset(member) {
+      this.editFor = null;
       this.resetFor = member;
       this.resetPassword = '';
     },

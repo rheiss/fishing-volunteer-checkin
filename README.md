@@ -209,7 +209,8 @@ created_at (DATETIME)
 **POST /api/admin/logout**, **GET /api/admin/me**
 
 **GET /api/admin/staff** — staff list (no passwords)
-**POST /api/admin/staff** `{ username, password? }` — add a coordinator (password generated if blank)
+**POST /api/admin/staff** `{ username, email?, password? }` — add a coordinator (password generated if blank)
+**POST /api/admin/staff/:id** `{ username?, email? }` — edit a coordinator (not admins)
 **POST /api/admin/staff/:id/password** `{ password? }` — set/reset a coordinator's password (not admins)
 **POST /api/admin/staff/:id/active** `{ active }` — deactivate/reactivate a coordinator (not admins, not yourself)
 **POST /api/admin/me/password** `{ currentPassword, newPassword }` — coordinator changes their own password
@@ -303,6 +304,7 @@ created_at (DATETIME)
 | Change it | Edit `.env` on the server, then `sudo systemctl restart fishing-checkin` (logs everyone out) | **Staff & Passwords** tab → *Change My Password* |
 | Reset it | — | Any staff member: **Staff & Passwords** → *Set password*, or on the server: `npm run set-password -- <username>` |
 | Add | On the server: `npm run add-user -- <username> admin` | **Staff & Passwords** → *Add Coordinator*, or `npm run add-user -- <username> coordinator` |
+| Edit username / email | On the server (`sqlite3 data/checkin.db "UPDATE users ..."`) | **Staff & Passwords** → *Edit* |
 | Deactivate | On the server (`UPDATE users SET active = 0 ...`) | **Staff & Passwords** → *Deactivate* (logs them out immediately) |
 
 Coordinators can do everything in the dashboard except change the admin password or admin accounts.

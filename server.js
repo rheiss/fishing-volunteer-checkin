@@ -445,10 +445,20 @@ app.get('/api/admin/me', requireAdmin, (req, res) => {
 // here: their password is ADMIN_PASSWORD in .env, and new admins are added on the server with
 // `npm run add-user -- <name> admin`.
 
+const USERNAME_RE = /^[A-Za-z0-9_.-]{2,40}$/;
+const USERNAME_RULE = 'Username must be 2-40 letters, numbers, dots, dashes or underscores';
+
+// '' -> null (no email); otherwise a simple sanity check, or undefined if invalid
+function cleanEmail(raw) {
+  const s = String(raw ?? '').trim();
+  if (!s) return null;
+  return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(s) && s.length <= 200 ? s : undefined;
+}
+
 app.get('/api/admin/staff', requireAdmin, async (req, res) => {
   try {
     const staff = await dbAll(
-      `SELECT id, username, role, active,
+      `SELECT id, username, email, role, active,
               CASE WHEN password_hash IS NULL THEN 0 ELSE 1 END AS has_password
        FROM users ORDER BY role, username`
     );
@@ -464,11 +474,9 @@ app.post('/api/admin/staff', requireAdmin, async (req, res) => {
   try {
     const username = String((req.body && req.body.username) || '').trim();
     let password = String((req.body && req.body.password) || '');
-    if (!/^[A-Za-z0-9_.-]{2,40}$/.test(username)) {
-      return res.status(400).json({
-        error: 'Username must be 2-40 letters, numbers, dots, dashes or underscores',
-      });
-    }
+    if (!USERNAME_RE.test(username)) return res.status(400).json({ error: USERNAME_RULE });
+    const email = cleanEmail(req.body && req.body.email);
+    if (email === undefined) return res.status(400).json({ error: "That email address doesn't look right" });
     const generated = !password;
     if (generated) password = generatePassword();
     const problem = checkPasswordRules(password);
@@ -478,14 +486,56 @@ app.post('/api/admin/staff', requireAdmin, async (req, res) => {
     if (existing) return res.status(409).json({ error: 'That username is already taken' });
 
     const result = await dbRun(
-      `INSERT INTO users (username, role, active, password_hash) VALUES (?, 'coordinator', 1, ?)`,
-      [username, await hashPassword(password)]
+      `INSERT INTO users (username, email, role, active, password_hash) VALUES (?, ?, 'coordinator', 1, ?)`,
+      [username, email, await hashPassword(password)]
     );
     await audit('add_staff', null, null, req.user.userId, username);
     res.json({ success: true, id: result.lastID, username, password: generated ? password : undefined });
   } catch (err) {
     console.error(err);
     res.status(500).json({ error: 'Failed to add staff member' });
+  }
+});
+
+// Edit a coordinator's username and/or email
+app.post('/api/admin/staff/:id', requireAdmin, async (req, res) => {
+  try {
+    const target = await dbGet(`SELECT id, username, email, role FROM users WHERE id = ?`, [Number(req.params.id)]);
+    if (!target) return res.status(404).json({ error: 'Staff member not found' });
+    if (target.role === 'admin') {
+      return res.status(403).json({ error: 'Admin accounts are managed on the server' });
+    }
+
+    const body = req.body || {};
+    const username = body.username === undefined ? target.username : String(body.username).trim();
+    const email = body.email === undefined ? target.email : cleanEmail(body.email);
+    if (!USERNAME_RE.test(username)) return res.status(400).json({ error: USERNAME_RULE });
+    if (email === undefined) return res.status(400).json({ error: "That email address doesn't look right" });
+
+    if (username.toLowerCase() !== target.username.toLowerCase()) {
+      const taken = await dbGet(`SELECT id FROM users WHERE lower(username) = lower(?) AND id != ?`, [
+        username,
+        target.id,
+      ]);
+      if (taken) return res.status(409).json({ error: 'That username is already taken' });
+    }
+
+    await dbRun(`UPDATE users SET username = ?, email = ? WHERE id = ?`, [username, email, target.id]);
+
+    // Keep logged-in sessions showing the new name
+    for (const session of adminSessions.values()) {
+      if (session.userId === target.id) session.username = username;
+    }
+
+    const changes = [];
+    if (username !== target.username) changes.push(`username ${target.username} -> ${username}`);
+    if ((email || '') !== (target.email || '')) changes.push(`email ${target.email || '(none)'} -> ${email || '(none)'}`);
+    if (changes.length) await audit('edit_staff', null, null, req.user.userId, changes.join('; '));
+
+    res.json({ success: true, user: { id: target.id, username, email } });
+  } catch (err) {
+    console.error(err);
+    res.status(500).json({ error: 'Failed to update staff member' });
   }
 });
 

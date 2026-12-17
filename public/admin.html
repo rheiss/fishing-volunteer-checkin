@@ -241,8 +241,8 @@
             <button @click="changeMyPassword" class="btn-primary">Change My Password</button>
           </template>
 
-          <p v-if="staffMessage" class="message">{{ staffMessage }}</p>
-          <p v-if="staffError" class="error-text section-gap-sm">{{ staffError }}</p>
+          <p v-if="staffMessage" class="message staff-feedback">{{ staffMessage }}</p>
+          <p v-if="staffError" class="error-text section-gap-sm staff-feedback">{{ staffError }}</p>
 
           <h2 class="section-gap">Staff</h2>
           <p class="help-text">
@@ -252,11 +252,12 @@
           </p>
           <table class="staff-table">
             <thead>
-              <tr><th>Username</th><th>Role</th><th>Status</th><th></th></tr>
+              <tr><th>Username</th><th>Email</th><th>Role</th><th>Status</th><th></th></tr>
             </thead>
             <tbody>
               <tr v-for="m in staff" :key="m.id" :class="{ inactive: !m.active }">
                 <td>{{ m.username }}<span v-if="m.username === user.username" class="muted">(you)</span></td>
+                <td>{{ m.email || '' }}<span v-if="!m.email" class="muted">—</span></td>
                 <td>{{ m.role }}</td>
                 <td>
                   <span v-if="!m.active" class="badge-locked">inactive</span>
@@ -265,6 +266,7 @@
                 </td>
                 <td class="actions">
                   <template v-if="m.role === 'coordinator'">
+                    <button @click="startEdit(m)" class="btn-small">Edit</button>
                     <button @click="startReset(m)" class="btn-small">Set password</button>
                     <button v-if="m.username !== user.username" @click="toggleActive(m)" class="btn-small">
                       {{ m.active ? 'Deactivate' : 'Reactivate' }}
@@ -275,6 +277,19 @@
               </tr>
             </tbody>
           </table>
+
+          <div v-if="editFor" class="reset-box">
+            <div class="form-group">
+              <label>Username:</label>
+              <input v-model="editStaff.username" type="text" autocomplete="off" />
+            </div>
+            <div class="form-group">
+              <label>Email (optional):</label>
+              <input v-model="editStaff.email" type="email" autocomplete="off" />
+            </div>
+            <button @click="saveEdit" class="btn-primary">Save Changes</button>
+            <button @click="editFor = null" class="btn-small">Cancel</button>
+          </div>
 
           <div v-if="resetFor" class="reset-box">
             <div class="form-group">
@@ -289,6 +304,10 @@
           <div class="form-group">
             <label>Username:</label>
             <input v-model="newStaff.username" type="text" autocomplete="off" />
+          </div>
+          <div class="form-group">
+            <label>Email (optional):</label>
+            <input v-model="newStaff.email" type="email" autocomplete="off" />
           </div>
           <div class="form-group">
             <label>Password (optional):</label>

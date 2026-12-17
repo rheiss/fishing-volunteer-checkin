@@ -425,3 +425,8 @@ body {
 .pw-toggle:focus-visible {
   background: var(--bg);
 }
+
+.badge-warn,
+.badge-locked {
+  white-space: nowrap;
+}
