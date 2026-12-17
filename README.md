@@ -30,7 +30,37 @@ A mobile-first web application for managing volunteer check-ins at fishing event
 - Event creation
 - Audit logging (who checked in whom, when)
 
-## Setup & Installation
+## Quick Install
+
+```bash
+git clone https://github.com/rheiss/fishing-volunteer-checkin.git
+cd fishing-volunteer-checkin
+./install.sh
+```
+
+The installer asks a few questions (press Enter to accept the defaults) and sets everything up:
+
+- Installs Node.js 22 and other requirements if they're missing (Ubuntu/Debian)
+- Creates your settings file (`.env`): admin password, PIN protection secret, time zone, port
+- Creates the database and your admin login; optionally loads demo data for testing
+- **On an Ubuntu/Debian server** it can also:
+  - set up HTTPS for your domain automatically (Caddy + free Let's Encrypt certificate)
+  - run the app as a service that starts on boot and restarts if it crashes
+  - turn on the firewall (SSH + web only)
+  - back up the database every night (keeps 30 days)
+
+On a Mac or other system it does a local setup; start the app with `npm start`.
+
+**For a server**: any small Ubuntu 24.04 VM works (1 CPU / 1 GB RAM is plenty). For HTTPS, first point
+a domain or subdomain (e.g. `checkin.yourclub.org`) at the VM's IP with a DNS "A" record. Run the
+installer as a normal user with sudo rights, not root.
+
+**To update later**: `git pull && ./install.sh` (your settings and data are kept).
+
+**Moving an existing install**: copy `data/checkin.db` into the new `data/` folder before running the
+installer, and have the old `.env`'s `PIN_PEPPER` ready; the installer will ask for it.
+
+## Manual Setup
 
 ### Prerequisites
 
@@ -140,7 +170,7 @@ details (TEXT)
 created_at (DATETIME)
 ```
 
-### `users` table (for future auth)
+### `users` table (staff logins)
 ```sql
 id (PRIMARY KEY)
 username (TEXT, UNIQUE, NOT NULL)
@@ -253,25 +283,34 @@ created_at (DATETIME)
 
 ## Deployment
 
-### Local Development
+Use `./install.sh` (see [Quick Install](#quick-install)). On a server it sets up:
+
+| Piece | Where |
+|---|---|
+| Settings | `.env` in the app folder (private; **back it up**, it holds `PIN_PEPPER`) |
+| Service | `/etc/systemd/system/fishing-checkin.service` |
+| HTTPS | `/etc/caddy/Caddyfile` (Caddy proxies to the app; app listens on 127.0.0.1 only) |
+| Backups | nightly cron job -> `~/checkin-backups/` (30 days) |
+
+Useful commands:
 ```bash
-npm start
+sudo systemctl status fishing-checkin     # is it running?
+sudo systemctl restart fishing-checkin    # restart (after editing .env)
+sudo journalctl -u fishing-checkin -f     # live logs
+npm run add-user -- <username> [admin|coordinator]   # add a staff login
 ```
 
-### Production
-1. Set `NODE_ENV=production`
-2. Use a process manager (PM2, systemd)
-3. Set a strong `ADMIN_PASSWORD` (and `TZ` if the server isn't in the event's time zone)
-4. Use HTTPS with valid certificate (the admin password and PINs travel over the network)
-5. Database backups before season end
-6. **Future:** per-user passwords instead of one shared admin password
+Settings in `.env` (see `.env.example`):
 
-Example PM2 config:
-```bash
-pm2 start server.js --name fishing-checkin
-pm2 save
-pm2 startup
-```
+| Setting | Purpose |
+|---|---|
+| `ADMIN_PASSWORD` | Shared staff password for the admin dashboard (required for admin) |
+| `PIN_PEPPER` | Secret mixed into PIN hashes. **Never change or lose it** |
+| `TZ` | Time zone of your events, e.g. `America/New_York` (decides "today") |
+| `PORT` | Port the app listens on (default 3000) |
+| `HOST` | `127.0.0.1` when behind Caddy/nginx; unset to listen on all interfaces |
+
+Only run **one** copy of the app per database (logins are kept in memory, data is one SQLite file).
 
 ## CSV Import Format
 

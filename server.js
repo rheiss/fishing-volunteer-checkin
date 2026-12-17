@@ -9,6 +9,8 @@ const { hashPin, hashPins, verifyPin, isHashed, isPeppered, hasPepper } = requir
 
 const app = express();
 const PORT = process.env.PORT || 3000;
+// Set HOST=127.0.0.1 when behind a reverse proxy so the app isn't reachable directly
+const HOST = process.env.HOST || undefined;
 const ADMIN_PASSWORD = process.env.ADMIN_PASSWORD || '';
 const dbPath = path.join(__dirname, 'data', 'checkin.db');
 
@@ -740,8 +742,8 @@ async function migratePins() {
 
 // Start server
 migratePins()
-  .then(() => app.listen(PORT, () => {
-  console.log(`Server running on http://localhost:${PORT}`);
+  .then(() => app.listen(PORT, HOST, () => {
+  console.log(`Server running on http://${HOST || 'localhost'}:${PORT}`);
   console.log(`Using local date ${localToday()} for "today's events"`);
   if (!ADMIN_PASSWORD) {
     console.warn('WARNING: ADMIN_PASSWORD is not set, so the admin dashboard is disabled.');

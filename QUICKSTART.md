@@ -2,6 +2,9 @@
 
 Get the fishing volunteer check-in system running in 5 minutes.
 
+> **Easiest:** run `./install.sh` after cloning. It walks you through everything below
+> (and, on an Ubuntu/Debian server, HTTPS, auto-start, firewall and backups). The manual steps follow.
+
 ## 1. Install Dependencies
 
 ```bash
