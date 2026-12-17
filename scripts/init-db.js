@@ -76,6 +76,7 @@ function initDb() {
         email TEXT,
         role TEXT DEFAULT 'coordinator',
         active INTEGER DEFAULT 1,
+        password_hash TEXT,
         created_at DATETIME DEFAULT CURRENT_TIMESTAMP
       )
     `);
@@ -102,12 +103,33 @@ function initDb() {
     console.log('Database tables created successfully');
   });
 
-  db.close((err) => {
+  // Older databases: add the staff password column, then close once that's done
+  db.all(`PRAGMA table_info(users)`, (err, cols) => {
     if (err) {
       console.error(err.message);
       process.exit(1);
     }
-    console.log('Database initialization complete');
+    const finish = () => {
+      db.close((err) => {
+        if (err) {
+          console.error(err.message);
+          process.exit(1);
+        }
+        console.log('Database initialization complete');
+      });
+    };
+    if (!cols.some((c) => c.name === 'password_hash')) {
+      db.run(`ALTER TABLE users ADD COLUMN password_hash TEXT`, (e) => {
+        if (e) {
+          console.error(e.message);
+          process.exit(1);
+        }
+        console.log('Added password_hash column to users table');
+        finish();
+      });
+    } else {
+      finish();
+    }
   });
 }
 

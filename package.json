@@ -8,7 +8,8 @@
     "dev": "nodemon --exec \"node --env-file-if-exists=.env server.js\"",
     "init-db": "node scripts/init-db.js",
     "setup-demo": "bash dummy-data/setup.sh",
-    "add-user": "node scripts/add-user.js"
+    "add-user": "node scripts/add-user.js",
+    "set-password": "node scripts/set-password.js"
   },
   "keywords": [
     "volunteer",

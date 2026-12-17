@@ -157,10 +157,9 @@ Admin dashboard: export CSV, add events, correct check-ins.
 **MVP (Current):**
 - Air-gap security (local network only)
 - PINs hashed with scrypt (set PIN_PEPPER for full protection)
-- Admin endpoints require login (shared ADMIN_PASSWORD); PINs never sent to the browser
+- Admin endpoints require login (admins: .env password; coordinators: own password); PINs never sent to the browser
 
 **For Production Deployment:**
-- Per-user admin passwords
 - Use HTTPS with valid certificate
 - Implement role-based access control
 - Database backup encryption

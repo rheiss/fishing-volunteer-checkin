@@ -6,6 +6,13 @@ const sqlite3 = require('sqlite3').verbose();
 const { stringify } = require('csv-stringify/sync');
 const Fuse = require('fuse.js');
 const { hashPin, hashPins, verifyPin, isHashed, isPeppered, hasPepper } = require('./lib/pin');
+const {
+  hashPassword,
+  verifyPassword,
+  dummyHash,
+  checkPasswordRules,
+  generatePassword,
+} = require('./lib/password');
 
 const app = express();
 const PORT = process.env.PORT || 3000;
@@ -203,6 +210,7 @@ function requireAdmin(req, res, next) {
     return res.status(401).json({ error: 'Please log in' });
   }
   req.user = session;
+  req.token = token;
   next();
 }
 
@@ -359,14 +367,10 @@ app.post('/api/checkins', async (req, res) => {
 
 // === ADMIN AUTH ===
 
+// Admins log in with ADMIN_PASSWORD from .env (it can't be changed from the website).
+// Coordinators log in with their own password, stored hashed in the users table.
 app.post('/api/admin/login', async (req, res) => {
   try {
-    if (!ADMIN_PASSWORD) {
-      return res.status(503).json({
-        error: 'Admin login is disabled. Start the server with ADMIN_PASSWORD set.',
-      });
-    }
-
     const ip = req.ip;
     const failures = loginFailures.get(ip);
     if (failures && failures.count >= MAX_LOGIN_FAILURES && Date.now() - failures.first < LOGIN_WINDOW_MS) {
@@ -375,11 +379,26 @@ app.post('/api/admin/login', async (req, res) => {
 
     const { username, password } = req.body || {};
     const user = await dbGet(
-      `SELECT id, username, role FROM users WHERE username = ? AND active = 1`,
+      `SELECT id, username, role, password_hash FROM users WHERE username = ? AND active = 1`,
       [String(username || '').trim()]
     );
 
-    if (!user || !safeEqual(password || '', ADMIN_PASSWORD)) {
+    let ok = false;
+    if (user && user.role === 'admin') {
+      if (!ADMIN_PASSWORD) {
+        return res.status(503).json({
+          error: 'Admin login is disabled. Set ADMIN_PASSWORD in the server\'s .env file.',
+        });
+      }
+      ok = safeEqual(password || '', ADMIN_PASSWORD);
+    } else if (user && user.password_hash) {
+      ok = await verifyPassword(password || '', user.password_hash);
+    } else {
+      // Unknown user, or a coordinator with no password set yet: same work, same answer
+      await verifyPassword(password || '', await dummyHash());
+    }
+
+    if (!ok) {
       const f = loginFailures.get(ip);
       if (!f || Date.now() - f.first > LOGIN_WINDOW_MS) {
         loginFailures.set(ip, { count: 1, first: Date.now() });
@@ -397,12 +416,19 @@ app.post('/api/admin/login', async (req, res) => {
       role: user.role,
       expires: Date.now() + ADMIN_SESSION_TTL_MS,
     });
-    res.json({ success: true, token, user: { username: user.username, role: user.role } });
+    res.json({ success: true, token, user: { id: user.id, username: user.username, role: user.role } });
   } catch (err) {
     console.error(err);
     res.status(500).json({ error: 'Login failed' });
   }
 });
+
+// Log a user out everywhere (after a password reset or deactivation), optionally keeping one session
+function endSessions(userId, exceptToken) {
+  for (const [token, session] of adminSessions) {
+    if (session.userId === userId && token !== exceptToken) adminSessions.delete(token);
+  }
+}
 
 app.post('/api/admin/logout', requireAdmin, (req, res) => {
   const token = (req.get('Authorization') || '').slice(7);
@@ -411,7 +437,131 @@ app.post('/api/admin/logout', requireAdmin, (req, res) => {
 });
 
 app.get('/api/admin/me', requireAdmin, (req, res) => {
-  res.json({ username: req.user.username, role: req.user.role });
+  res.json({ id: req.user.userId, username: req.user.username, role: req.user.role });
+});
+
+// === STAFF ACCOUNTS ===
+// Any logged-in staff member can manage coordinator accounts. Admin accounts can't be changed
+// here: their password is ADMIN_PASSWORD in .env, and new admins are added on the server with
+// `npm run add-user -- <name> admin`.
+
+app.get('/api/admin/staff', requireAdmin, async (req, res) => {
+  try {
+    const staff = await dbAll(
+      `SELECT id, username, role, active,
+              CASE WHEN password_hash IS NULL THEN 0 ELSE 1 END AS has_password
+       FROM users ORDER BY role, username`
+    );
+    res.json(staff);
+  } catch (err) {
+    console.error(err);
+    res.status(500).json({ error: 'Failed to load staff' });
+  }
+});
+
+// Add a coordinator (password optional: one is generated and returned once)
+app.post('/api/admin/staff', requireAdmin, async (req, res) => {
+  try {
+    const username = String((req.body && req.body.username) || '').trim();
+    let password = String((req.body && req.body.password) || '');
+    if (!/^[A-Za-z0-9_.-]{2,40}$/.test(username)) {
+      return res.status(400).json({
+        error: 'Username must be 2-40 letters, numbers, dots, dashes or underscores',
+      });
+    }
+    const generated = !password;
+    if (generated) password = generatePassword();
+    const problem = checkPasswordRules(password);
+    if (problem) return res.status(400).json({ error: problem });
+
+    const existing = await dbGet(`SELECT id FROM users WHERE lower(username) = lower(?)`, [username]);
+    if (existing) return res.status(409).json({ error: 'That username is already taken' });
+
+    const result = await dbRun(
+      `INSERT INTO users (username, role, active, password_hash) VALUES (?, 'coordinator', 1, ?)`,
+      [username, await hashPassword(password)]
+    );
+    await audit('add_staff', null, null, req.user.userId, username);
+    res.json({ success: true, id: result.lastID, username, password: generated ? password : undefined });
+  } catch (err) {
+    console.error(err);
+    res.status(500).json({ error: 'Failed to add staff member' });
+  }
+});
+
+// Set or reset a coordinator's password (blank = generate one)
+app.post('/api/admin/staff/:id/password', requireAdmin, async (req, res) => {
+  try {
+    const target = await dbGet(`SELECT id, username, role FROM users WHERE id = ?`, [Number(req.params.id)]);
+    if (!target) return res.status(404).json({ error: 'Staff member not found' });
+    if (target.role === 'admin') {
+      return res.status(403).json({
+        error: "The admin password can't be changed here. It is ADMIN_PASSWORD in the server's .env file.",
+      });
+    }
+
+    let password = String((req.body && req.body.password) || '');
+    const generated = !password;
+    if (generated) password = generatePassword();
+    const problem = checkPasswordRules(password);
+    if (problem) return res.status(400).json({ error: problem });
+
+    await dbRun(`UPDATE users SET password_hash = ? WHERE id = ?`, [await hashPassword(password), target.id]);
+    endSessions(target.id, target.id === req.user.userId ? req.token : undefined);
+    await audit('reset_staff_password', null, null, req.user.userId, target.username);
+    res.json({ success: true, password: generated ? password : undefined });
+  } catch (err) {
+    console.error(err);
+    res.status(500).json({ error: 'Failed to set password' });
+  }
+});
+
+// Deactivate / reactivate a coordinator
+app.post('/api/admin/staff/:id/active', requireAdmin, async (req, res) => {
+  try {
+    const target = await dbGet(`SELECT id, username, role FROM users WHERE id = ?`, [Number(req.params.id)]);
+    if (!target) return res.status(404).json({ error: 'Staff member not found' });
+    if (target.role === 'admin') {
+      return res.status(403).json({ error: 'Admin accounts are managed on the server' });
+    }
+    if (target.id === req.user.userId) {
+      return res.status(400).json({ error: "You can't deactivate your own account" });
+    }
+    const active = req.body && req.body.active ? 1 : 0;
+    await dbRun(`UPDATE users SET active = ? WHERE id = ?`, [active, target.id]);
+    if (!active) endSessions(target.id);
+    await audit(active ? 'reactivate_staff' : 'deactivate_staff', null, null, req.user.userId, target.username);
+    res.json({ success: true });
+  } catch (err) {
+    console.error(err);
+    res.status(500).json({ error: 'Failed to update staff member' });
+  }
+});
+
+// Change your own password (coordinators only; admins use .env)
+app.post('/api/admin/me/password', requireAdmin, async (req, res) => {
+  try {
+    if (req.user.role === 'admin') {
+      return res.status(403).json({
+        error: "The admin password can't be changed here. It is ADMIN_PASSWORD in the server's .env file.",
+      });
+    }
+    const { currentPassword, newPassword } = req.body || {};
+    const me = await dbGet(`SELECT id, password_hash FROM users WHERE id = ?`, [req.user.userId]);
+    if (!me || !(await verifyPassword(currentPassword || '', me.password_hash))) {
+      return res.status(400).json({ error: 'Current password is incorrect' }); // not 401: that logs the page out
+    }
+    const problem = checkPasswordRules(newPassword);
+    if (problem) return res.status(400).json({ error: problem });
+
+    await dbRun(`UPDATE users SET password_hash = ? WHERE id = ?`, [await hashPassword(newPassword), me.id]);
+    endSessions(me.id, req.token); // log out other devices, keep this one
+    await audit('change_own_password', null, null, me.id, req.user.username);
+    res.json({ success: true });
+  } catch (err) {
+    console.error(err);
+    res.status(500).json({ error: 'Failed to change password' });
+  }
 });
 
 // === ADMIN ENDPOINTS ===
@@ -812,6 +962,13 @@ app.post('/api/events', requireAdmin, async (req, res) => {
 // Convert any plain-text PINs (e.g. from dummy-data/setup.sh or an older version) to hashes,
 // and refuse to start if PINs were hashed with a pepper we no longer have.
 async function migratePins() {
+  // Older databases: add the staff password column
+  const userCols = await dbAll(`PRAGMA table_info(users)`);
+  if (!userCols.some((c) => c.name === 'password_hash')) {
+    await dbRun(`ALTER TABLE users ADD COLUMN password_hash TEXT`);
+    console.log('Added password_hash column to users table.');
+  }
+
   const rows = await dbAll(`SELECT id, pin FROM volunteers`);
 
   if (!hasPepper() && rows.some((r) => isPeppered(r.pin))) {
@@ -845,8 +1002,8 @@ migratePins()
   console.log(`Server running on http://${HOST || 'localhost'}:${PORT}`);
   console.log(`Using local date ${localToday()} for "today's events"`);
   if (!ADMIN_PASSWORD) {
-    console.warn('WARNING: ADMIN_PASSWORD is not set, so the admin dashboard is disabled.');
-    console.warn('         Start with: ADMIN_PASSWORD=yourpassword npm start');
+    console.warn('WARNING: ADMIN_PASSWORD is not set, so admin users cannot log in');
+    console.warn('         (coordinators with their own password still can). Set it in .env.');
   }
   if (!hasPepper()) {
     console.warn('NOTE: PIN_PEPPER is not set. PINs are hashed, but a stolen database could still be');

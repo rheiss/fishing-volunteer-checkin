@@ -1,10 +1,13 @@
 // Add a staff user who can log in to the admin dashboard.
 // Usage: npm run add-user -- <username> [admin|coordinator] [email]
-// Staff log in with this username and the shared ADMIN_PASSWORD from .env.
+//   admin:       logs in with the shared ADMIN_PASSWORD from .env
+//   coordinator: gets their own password (generated and printed here; change it with
+//                npm run set-password, or from the admin page)
 
 const sqlite3 = require('sqlite3');
 const path = require('path');
 const fs = require('fs');
+const { hashPassword, generatePassword } = require('../lib/password');
 
 const dbPath = path.join(__dirname, '..', 'data', 'checkin.db');
 const [username, role = 'admin', email = null] = process.argv.slice(2);
@@ -24,19 +27,34 @@ if (!fs.existsSync(dbPath)) {
 }
 
 const db = new sqlite3.Database(dbPath);
-db.run(
-  `INSERT OR IGNORE INTO users (username, email, role, active) VALUES (?, ?, ?, 1)`,
-  [username, email, role],
-  function (err) {
-    if (err) {
-      console.error('Failed to add user:', err.message);
-      process.exit(1);
-    }
-    console.log(
-      this.changes
-        ? `Added ${role} "${username}".`
-        : `User "${username}" already exists (unchanged).`
-    );
-    db.close();
+const run = (sql, params = []) =>
+  new Promise((resolve, reject) => db.run(sql, params, function (e) { e ? reject(e) : resolve(this); }));
+const all = (sql, params = []) =>
+  new Promise((resolve, reject) => db.all(sql, params, (e, r) => (e ? reject(e) : resolve(r))));
+
+(async () => {
+  const cols = await all(`PRAGMA table_info(users)`);
+  if (!cols.some((c) => c.name === 'password_hash')) {
+    await run(`ALTER TABLE users ADD COLUMN password_hash TEXT`);
   }
-);
+
+  const password = role === 'coordinator' ? generatePassword() : null;
+  const result = await run(
+    `INSERT OR IGNORE INTO users (username, email, role, active, password_hash) VALUES (?, ?, ?, 1, ?)`,
+    [username, email, role, password ? await hashPassword(password) : null]
+  );
+
+  if (!result.changes) {
+    console.log(`User "${username}" already exists (unchanged).`);
+  } else if (role === 'admin') {
+    console.log(`Added admin "${username}". They log in with ADMIN_PASSWORD from .env.`);
+  } else {
+    console.log(`Added coordinator "${username}".`);
+    console.log(`Password: ${password}`);
+  }
+})()
+  .catch((e) => {
+    console.error('Failed to add user:', e.message);
+    process.exitCode = 1;
+  })
+  .finally(() => db.close());

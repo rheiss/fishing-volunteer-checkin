@@ -216,14 +216,14 @@ START (Admin Dashboard)
 
 ### Current Implementation (MVP)
 - PINs hashed with scrypt + per-PIN salt, optional PIN_PEPPER secret (lib/pin.js)
-- Admin endpoints require login (username + shared ADMIN_PASSWORD); kiosk check-in requires a PIN-verified token
+- Admin endpoints require login (admins: ADMIN_PASSWORD from .env; coordinators: own hashed password); kiosk check-in requires a PIN-verified token
 - PINs and phone numbers are never sent to the kiosk
 - No HTTPS (local dev only)
 - Relies on "air gap" security (not public internet)
 
 ### For Production Deployment
 - [x] Authentication on admin endpoints (shared password)
-- [ ] Per-user passwords
+- [x] Per-user passwords for coordinators
 - [x] Hash PINs (scrypt + optional pepper)
 - [ ] Use HTTPS with valid certificate
 - [ ] Implement role-based access control (admin vs. coordinator)

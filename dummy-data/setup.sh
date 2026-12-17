@@ -54,7 +54,8 @@ echo "✓ Events ready (2 for today; existing ones skipped)"
 echo ""
 echo "👥 Creating users..."
 sqlite3 "$DB_PATH" < dummy-data/users.sql
-echo "✓ Users ready: admin_sarah, coord_james, coord_michelle"
+echo "✓ Users ready: admin_sarah (admin password from .env), coord_james, coord_michelle"
+echo "  (coordinators need a password first: admin page -> Staff & Passwords -> Set password)"
 
 echo ""
 echo "=================================================="

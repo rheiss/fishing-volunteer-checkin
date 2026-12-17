@@ -85,8 +85,9 @@ npm run setup-demo
 ADMIN_PASSWORD=choose-a-password npm start
 ```
 
-Staff log in to the admin dashboard with a username from the `users` table and the shared
-`ADMIN_PASSWORD`. If `ADMIN_PASSWORD` isn't set, the admin dashboard is disabled.
+Staff log in to the admin dashboard with a username from the `users` table:
+- **Admins** use the shared `ADMIN_PASSWORD` from `.env` (it can only be changed there).
+- **Coordinators** each have their own password (see [Staff logins and passwords](#staff-logins-and-passwords)).
 
 "Today" is based on the server's local time zone. If the server runs in a different time zone
 from the event, set `TZ`, e.g. `TZ=America/Los_Angeles ADMIN_PASSWORD=... npm start`.
@@ -204,7 +205,14 @@ created_at (DATETIME)
 ### Admin (require `Authorization: Bearer <token>` from login)
 
 **POST /api/admin/login** `{ username, password }` → `{ token, user }`
+(admins: `ADMIN_PASSWORD`; coordinators: their own password)
 **POST /api/admin/logout**, **GET /api/admin/me**
+
+**GET /api/admin/staff** — staff list (no passwords)
+**POST /api/admin/staff** `{ username, password? }` — add a coordinator (password generated if blank)
+**POST /api/admin/staff/:id/password** `{ password? }` — set/reset a coordinator's password (not admins)
+**POST /api/admin/staff/:id/active** `{ active }` — deactivate/reactivate a coordinator (not admins, not yourself)
+**POST /api/admin/me/password** `{ currentPassword, newPassword }` — coordinator changes their own password
 
 **GET /api/admin/events** — all active events, newest first
 **GET /api/admin/volunteers/search?q=** — search by name or phone; includes phone and lockout status
@@ -287,6 +295,21 @@ created_at (DATETIME)
 - Needs a network connection to the server; Vue is bundled locally in `public/vendor/`, so no internet/CDN is required
 - **Future:** Add service worker for offline mode with sync
 
+## Staff logins and passwords
+
+| | Admin | Coordinator |
+|---|---|---|
+| Password | Shared `ADMIN_PASSWORD` in `.env` | Their own, stored hashed (scrypt) |
+| Change it | Edit `.env` on the server, then `sudo systemctl restart fishing-checkin` (logs everyone out) | **Staff & Passwords** tab → *Change My Password* |
+| Reset it | — | Any staff member: **Staff & Passwords** → *Set password*, or on the server: `npm run set-password -- <username>` |
+| Add | On the server: `npm run add-user -- <username> admin` | **Staff & Passwords** → *Add Coordinator*, or `npm run add-user -- <username> coordinator` |
+| Deactivate | On the server (`UPDATE users SET active = 0 ...`) | **Staff & Passwords** → *Deactivate* (logs them out immediately) |
+
+Coordinators can do everything in the dashboard except change the admin password or admin accounts.
+Passwords must be at least 8 characters; leave the password blank anywhere to have one generated.
+Changing your own password logs out your other devices. The demo coordinators (`coord_james`,
+`coord_michelle`) start with no password: set one in the Staff tab before they can log in.
+
 ## Deployment
 
 Use `./install.sh` (see [Quick Install](#quick-install)). On a server it sets up:
@@ -303,14 +326,15 @@ Useful commands:
 sudo systemctl status fishing-checkin     # is it running?
 sudo systemctl restart fishing-checkin    # restart (after editing .env)
 sudo journalctl -u fishing-checkin -f     # live logs
-npm run add-user -- <username> [admin|coordinator]   # add a staff login
+npm run add-user -- <username> [admin|coordinator]   # add a staff login (coordinators get a printed password)
+npm run set-password -- <username>                   # reset a coordinator's password
 ```
 
 Settings in `.env` (see `.env.example`):
 
 | Setting | Purpose |
 |---|---|
-| `ADMIN_PASSWORD` | Shared staff password for the admin dashboard (required for admin) |
+| `ADMIN_PASSWORD` | Password for **admin** users (coordinators have their own) |
 | `PIN_PEPPER` | Secret mixed into PIN hashes. **Never change or lose it** |
 | `TZ` | Time zone of your events, e.g. `America/New_York` (decides "today") |
 | `PORT` | Port the app listens on (default 3000) |

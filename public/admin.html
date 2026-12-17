@@ -40,7 +40,7 @@
           </button>
         </nav>
         <div class="user-box">
-          Logged in as <strong>{{ user.username }}</strong>
+          Logged in as <strong>{{ user.username }}</strong> ({{ user.role }})
           <button @click="logout" class="nav-btn">Log out</button>
         </div>
       </div>
@@ -192,6 +192,85 @@
               </ul>
             </div>
           </div>
+        </div>
+
+        <!-- Staff & Passwords -->
+        <div v-if="currentTab === 'staff'" class="tab-content">
+          <h2>My Password</h2>
+          <p v-if="user.role === 'admin'" class="help-text">
+            You're logged in as an admin. The admin password is <code>ADMIN_PASSWORD</code> in the
+            server's <code>.env</code> file and can only be changed there (then restart the app).
+          </p>
+          <template v-else>
+            <div class="form-group">
+              <label>Current password:</label>
+              <input v-model="pwChange.current" type="password" autocomplete="current-password" />
+            </div>
+            <div class="form-group">
+              <label>New password (at least 8 characters):</label>
+              <input v-model="pwChange.next" type="password" autocomplete="new-password" />
+            </div>
+            <div class="form-group">
+              <label>New password again:</label>
+              <input v-model="pwChange.confirm" type="password" autocomplete="new-password" />
+            </div>
+            <button @click="changeMyPassword" class="btn-primary">Change My Password</button>
+          </template>
+
+          <p v-if="staffMessage" class="message">{{ staffMessage }}</p>
+          <p v-if="staffError" class="error-text section-gap-sm">{{ staffError }}</p>
+
+          <h2 class="section-gap">Staff</h2>
+          <p class="help-text">
+            Coordinators each have their own password. Admins log in with the shared admin password
+            from the server's <code>.env</code> file; add admins on the server with
+            <code>npm run add-user -- name admin</code>.
+          </p>
+          <table class="staff-table">
+            <thead>
+              <tr><th>Username</th><th>Role</th><th>Status</th><th></th></tr>
+            </thead>
+            <tbody>
+              <tr v-for="m in staff" :key="m.id" :class="{ inactive: !m.active }">
+                <td>{{ m.username }}<span v-if="m.username === user.username" class="muted">(you)</span></td>
+                <td>{{ m.role }}</td>
+                <td>
+                  <span v-if="!m.active" class="badge-locked">inactive</span>
+                  <span v-else-if="m.role === 'coordinator' && !m.has_password" class="badge-warn">no password</span>
+                  <span v-else>active</span>
+                </td>
+                <td class="actions">
+                  <template v-if="m.role === 'coordinator'">
+                    <button @click="startReset(m)" class="btn-small">Set password</button>
+                    <button v-if="m.username !== user.username" @click="toggleActive(m)" class="btn-small">
+                      {{ m.active ? 'Deactivate' : 'Reactivate' }}
+                    </button>
+                  </template>
+                  <span v-else class="muted">password in .env</span>
+                </td>
+              </tr>
+            </tbody>
+          </table>
+
+          <div v-if="resetFor" class="reset-box">
+            <div class="form-group">
+              <label>New password for {{ resetFor.username }}:</label>
+              <input v-model="resetPassword" type="text" autocomplete="off" placeholder="Leave blank to generate one" />
+            </div>
+            <button @click="doReset" class="btn-primary">Set Password</button>
+            <button @click="resetFor = null" class="btn-small">Cancel</button>
+          </div>
+
+          <h2 class="section-gap">Add Coordinator</h2>
+          <div class="form-group">
+            <label>Username:</label>
+            <input v-model="newStaff.username" type="text" autocomplete="off" />
+          </div>
+          <div class="form-group">
+            <label>Password (optional):</label>
+            <input v-model="newStaff.password" type="text" autocomplete="off" placeholder="Leave blank to generate one" />
+          </div>
+          <button @click="addStaff" class="btn-primary">Add Coordinator</button>
         </div>
 
         <!-- Manual Check-in -->

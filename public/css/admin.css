@@ -331,3 +331,68 @@ body {
   margin-bottom: 10px;
   font-size: 14px;
 }
+
+.staff-table {
+  width: 100%;
+  border-collapse: collapse;
+  background: white;
+  border-radius: 8px;
+  overflow: hidden;
+  font-size: 14px;
+  margin-bottom: 15px;
+}
+
+.staff-table th,
+.staff-table td {
+  text-align: left;
+  padding: 10px 12px;
+  border-bottom: 1px solid var(--border);
+}
+
+.staff-table th {
+  background: var(--bg);
+  color: var(--light-text);
+  font-weight: 600;
+}
+
+.staff-table tr.inactive td {
+  color: var(--light-text);
+}
+
+.staff-table .actions {
+  white-space: nowrap;
+}
+
+.btn-small {
+  background: white;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 5px 10px;
+  font-size: 13px;
+  cursor: pointer;
+  margin-right: 6px;
+}
+
+.btn-small:hover {
+  background: var(--bg);
+}
+
+.badge-warn {
+  background: #ff9800;
+  color: white;
+  font-size: 11px;
+  border-radius: 4px;
+  padding: 1px 6px;
+}
+
+.reset-box {
+  background: white;
+  border: 2px solid var(--border);
+  border-radius: 8px;
+  padding: 15px;
+  margin-bottom: 15px;
+}
+
+.section-gap-sm {
+  margin-top: 12px;
+}

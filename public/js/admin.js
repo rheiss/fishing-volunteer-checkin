@@ -29,6 +29,7 @@ const adminApp = createApp({
         { id: 'events', label: '🎣 Add Event' },
         { id: 'importEvents', label: '📅 Import Events' },
         { id: 'manual', label: '✏️ Manual Check-in' },
+        { id: 'staff', label: '👥 Staff & Passwords' },
       ],
       exportFilter: {
         startDate: localDateString(new Date(now.getFullYear(), 0, 1)),
@@ -44,6 +45,13 @@ const adminApp = createApp({
       pinReset: { search: '', results: [], selected: null, pin: '' },
       manualCheckin: emptyManualCheckin(),
       volunteerSearchResults: [],
+      staff: [],
+      staffMessage: '',
+      staffError: '',
+      newStaff: { username: '', password: '' },
+      resetFor: null,
+      resetPassword: '',
+      pwChange: { current: '', next: '', confirm: '' },
       allEvents: [],
       apiBaseUrl: 'api', // relative, so it works behind a proxy sub-path
     };
@@ -369,8 +377,147 @@ const adminApp = createApp({
       }
     },
 
+    // ----- Staff & passwords -----
+    staffNotice(message) {
+      this.staffError = '';
+      this.staffMessage = message;
+    },
+
+    staffFail(message) {
+      this.staffMessage = '';
+      this.staffError = message;
+    },
+
+    async loadStaff() {
+      try {
+        const response = await this.api('/admin/staff');
+        if (response.ok) this.staff = await response.json();
+      } catch (error) {
+        console.error('Error loading staff:', error);
+      }
+    },
+
+    async addStaff() {
+      if (!this.newStaff.username.trim()) {
+        this.staffFail('Please enter a username');
+        return;
+      }
+      try {
+        const response = await this.api('/admin/staff', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(this.newStaff),
+        });
+        const data = await this.readJson(response);
+        if (!response.ok) {
+          this.staffFail(data.error || 'Failed to add staff member');
+          return;
+        }
+        this.staffNotice(
+          data.password
+            ? `✓ Added coordinator "${data.username}". Their password is: ${data.password}`
+            : `✓ Added coordinator "${data.username}" with the password you entered.`
+        );
+        this.newStaff = { username: '', password: '' };
+        this.loadStaff();
+      } catch (error) {
+        this.staffFail(error.message || 'Failed to add staff member');
+      }
+    },
+
+    startReset(member) {
+      this.resetFor = member;
+      this.resetPassword = '';
+    },
+
+    async doReset() {
+      const member = this.resetFor;
+      if (!member) return;
+      try {
+        const response = await this.api(`/admin/staff/${member.id}/password`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ password: this.resetPassword }),
+        });
+        const data = await this.readJson(response);
+        if (!response.ok) {
+          this.staffFail(data.error || 'Failed to set password');
+          return;
+        }
+        this.staffNotice(
+          data.password
+            ? `✓ New password for "${member.username}": ${data.password}`
+            : `✓ Password updated for "${member.username}".`
+        );
+        this.resetFor = null;
+        this.resetPassword = '';
+        this.loadStaff();
+      } catch (error) {
+        this.staffFail(error.message || 'Failed to set password');
+      }
+    },
+
+    async toggleActive(member) {
+      const activate = !member.active;
+      if (!activate && !confirm(`Deactivate "${member.username}"? They will be logged out and can't log in.`)) {
+        return;
+      }
+      try {
+        const response = await this.api(`/admin/staff/${member.id}/active`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ active: activate }),
+        });
+        const data = await this.readJson(response);
+        if (!response.ok) {
+          this.staffFail(data.error || 'Failed to update');
+          return;
+        }
+        this.staffNotice(`✓ "${member.username}" ${activate ? 'reactivated' : 'deactivated'}.`);
+        this.loadStaff();
+      } catch (error) {
+        this.staffFail(error.message || 'Failed to update');
+      }
+    },
+
+    async changeMyPassword() {
+      if (this.pwChange.next !== this.pwChange.confirm) {
+        this.staffFail("The new passwords don't match");
+        return;
+      }
+      try {
+        const response = await this.api('/admin/me/password', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            currentPassword: this.pwChange.current,
+            newPassword: this.pwChange.next,
+          }),
+        });
+        const data = await this.readJson(response);
+        if (!response.ok) {
+          this.staffFail(data.error || 'Failed to change password');
+          return;
+        }
+        this.pwChange = { current: '', next: '', confirm: '' };
+        this.staffNotice('✓ Your password has been changed. Other devices you were logged in on have been logged out.');
+      } catch (error) {
+        this.staffFail(error.message || 'Failed to change password');
+      }
+    },
+
     isToday(dateStr) {
       return dateStr === localDateString(new Date());
+    },
+  },
+
+  watch: {
+    currentTab(tab) {
+      if (tab === 'staff') {
+        this.staffMessage = '';
+        this.staffError = '';
+        this.loadStaff();
+      }
     },
   },
 

@@ -306,7 +306,7 @@ ok "Database ready at data/checkin.db"
 if command -v sqlite3 >/dev/null 2>&1; then
   if ask_yn "Load demo data (36 fake volunteers, sample events, demo staff users) for testing?" "n"; then
     bash dummy-data/setup.sh >/dev/null
-    ok "Demo data loaded (demo staff usernames: admin_sarah, coord_james, coord_michelle)"
+    ok "Demo data loaded (admin: admin_sarah; coordinators coord_james/coord_michelle need a password set in the Staff tab)"
   fi
 fi
 
@@ -331,6 +331,7 @@ else
     ask "Username" ""
     ask_yn "Make them an admin (otherwise coordinator)?" "n" && role=admin || role=coordinator
     npm run -s add-user -- "$REPLY" "$role" || warn "Couldn't add that user."
+    if [ "$role" = "coordinator" ]; then warn "Write down the coordinator password shown above."; fi
   fi
 fi
 info "${DIM}Add more staff any time with: npm run add-user -- <username> [admin|coordinator]${RESET}"
