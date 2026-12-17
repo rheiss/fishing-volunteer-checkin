@@ -27,6 +27,7 @@ const adminApp = createApp({
         { id: 'import', label: '📥 Import Volunteers' },
         { id: 'volunteers', label: '👤 Add Volunteer / Reset PIN' },
         { id: 'events', label: '🎣 Add Event' },
+        { id: 'importEvents', label: '📅 Import Events' },
         { id: 'manual', label: '✏️ Manual Check-in' },
       ],
       exportFilter: {
@@ -35,6 +36,8 @@ const adminApp = createApp({
       },
       importData: '',
       importResult: null,
+      importEventsData: '',
+      importEventsResult: null,
       newEvent: { name: '', eventDate: '', description: '', season: '' },
       newVolunteer: { name: '', phone: '', pin: '' },
       volunteerMessage: '',
@@ -168,6 +171,45 @@ const adminApp = createApp({
         console.error('Import error:', error);
         alert(error.message || 'Import failed');
       }
+    },
+
+    async importEvents() {
+      if (!this.importEventsData.trim()) {
+        alert('Please paste CSV data');
+        return;
+      }
+
+      try {
+        const response = await this.api('/import/events', {
+          method: 'POST',
+          headers: { 'Content-Type': 'text/plain' },
+          body: this.importEventsData,
+        });
+        const data = await this.readJson(response);
+
+        if (response.ok) {
+          this.importEventsResult = data;
+          this.importEventsData = '';
+          this.loadEvents();
+        } else {
+          alert(data.error || 'Import failed');
+        }
+      } catch (error) {
+        console.error('Event import error:', error);
+        alert(error.message || 'Import failed');
+      }
+    },
+
+    // Load a .csv file chosen from disk into a textarea
+    loadCsvFile(event, field) {
+      const file = event.target.files && event.target.files[0];
+      if (!file) return;
+      const reader = new FileReader();
+      reader.onload = () => {
+        this[field] = String(reader.result || '');
+      };
+      reader.readAsText(file);
+      event.target.value = '';
     },
 
     async addVolunteer() {

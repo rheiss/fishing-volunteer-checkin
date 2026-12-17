@@ -64,11 +64,12 @@
         <div v-if="currentTab === 'import'" class="tab-content">
           <h2>Import Volunteers</h2>
           <p class="help-text">
-            Paste CSV data with a header row: <code>name,phone,pin</code> (phone and pin optional).
+            Paste CSV data (or choose a .csv file) with a header row: <code>name,phone,pin</code> (phone and pin optional).
             Names with commas should be in quotes. If there's no PIN, it uses the last 4 digits of
             the phone number, or a random PIN if there's no phone. People already in the system
             (same name and phone) are skipped.
           </p>
+          <input type="file" accept=".csv,text/csv,text/plain" @change="loadCsvFile($event, 'importData')" class="file-input" />
           <textarea
             v-model="importData"
             placeholder="name,phone,pin&#10;John Doe,555-1234,1234&#10;&quot;Smith, Jane&quot;,555-5678,"
@@ -162,6 +163,35 @@
             <input v-model="newEvent.season" type="text" placeholder="e.g., Fall 2026" />
           </div>
           <button @click="addEvent" class="btn-primary">Add Event</button>
+        </div>
+
+        <!-- Import Events -->
+        <div v-if="currentTab === 'importEvents'" class="tab-content">
+          <h2>Import Events</h2>
+          <p class="help-text">
+            Paste CSV data (or choose a .csv file) with a header row: <code>name,date,description,season</code>
+            (description and season optional). Dates can be <code>2027-03-14</code> or <code>3/14/2027</code>.
+            Names with commas should be in quotes. Events that already exist (same name and date) are skipped.
+          </p>
+          <input type="file" accept=".csv,text/csv,text/plain" @change="loadCsvFile($event, 'importEventsData')" class="file-input" />
+          <textarea
+            v-model="importEventsData"
+            placeholder="name,date,description,season&#10;Spring Stream Cleanup,2027-04-10,Bring waders,Spring 2027&#10;&quot;Kids Fishing Day, Lake Park&quot;,5/15/2027,,Spring 2027"
+            class="csv-textarea"
+          ></textarea>
+          <button @click="importEvents" class="btn-primary">Import</button>
+
+          <div v-if="importEventsResult" class="message">
+            ✓ Imported {{ importEventsResult.inserted }} event(s).
+            <div v-if="importEventsResult.skipped.length" class="result-section">
+              <strong>Skipped {{ importEventsResult.skipped.length }} row(s):</strong>
+              <ul>
+                <li v-for="s in importEventsResult.skipped" :key="s.line">
+                  Line {{ s.line }}<span v-if="s.name"> ({{ s.name }})</span>: {{ s.reason }}
+                </li>
+              </ul>
+            </div>
+          </div>
         </div>
 
         <!-- Manual Check-in -->

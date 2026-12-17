@@ -81,8 +81,30 @@ function localToday() {
   return `${d.getFullYear()}-${mm}-${dd}`;
 }
 
+// Accepts YYYY-MM-DD or M/D/YYYY (also M/D/YY, as spreadsheets often export) and returns
+// YYYY-MM-DD, or null if it isn't a real calendar date (e.g. 2027-02-30).
+function normalizeDate(raw) {
+  const s = String(raw ?? '').trim();
+  let y, m, d;
+  let match;
+  if ((match = s.match(/^(\d{4})-(\d{1,2})-(\d{1,2})$/))) {
+    [, y, m, d] = match;
+  } else if ((match = s.match(/^(\d{1,2})\/(\d{1,2})\/(\d{2}|\d{4})$/))) {
+    [, m, d, y] = match;
+    if (y.length === 2) y = `20${y}`;
+  } else {
+    return null;
+  }
+  y = Number(y);
+  m = Number(m);
+  d = Number(d);
+  const dt = new Date(Date.UTC(y, m - 1, d));
+  if (dt.getUTCFullYear() !== y || dt.getUTCMonth() !== m - 1 || dt.getUTCDate() !== d) return null;
+  return `${y}-${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+}
+
 function isValidDate(s) {
-  return typeof s === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(s) && !isNaN(Date.parse(s));
+  return typeof s === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(s) && normalizeDate(s) === s;
 }
 
 function randomToken() {
@@ -643,6 +665,83 @@ app.post('/api/import/volunteers', requireAdmin, express.text({ limit: '2mb' }),
       await audit('import_volunteers', null, null, req.user.userId, `${inserted} imported`);
     }
     res.json({ success: true, inserted, skipped, generatedPins });
+  } catch (err) {
+    console.error(err);
+    res.status(500).json({ error: 'Import failed' });
+  }
+});
+
+// Import events from CSV (columns: name, date, description, season; description/season optional)
+app.post('/api/import/events', requireAdmin, express.text({ limit: '2mb' }), async (req, res) => {
+  try {
+    const rows = parseCsv(typeof req.body === 'string' ? req.body : '');
+    if (rows.length < 2) {
+      return res.status(400).json({ error: 'CSV needs a header row and at least one event' });
+    }
+
+    const headers = rows[0].map((h) => h.toLowerCase().replace(/[\s_]/g, ''));
+    const nameIdx = headers.findIndex((h) => h === 'name' || h === 'eventname' || h === 'event');
+    const dateIdx = headers.findIndex((h) => h === 'date' || h === 'eventdate');
+    const descIdx = headers.indexOf('description');
+    const seasonIdx = headers.indexOf('season');
+    if (nameIdx === -1 || dateIdx === -1) {
+      return res
+        .status(400)
+        .json({ error: 'CSV must have "name" and "date" columns in the header row' });
+    }
+
+    const skipped = [];
+    const toInsert = [];
+    const seen = new Set();
+
+    for (let i = 1; i < rows.length; i++) {
+      const values = rows[i];
+      const line = i + 1;
+      const name = (values[nameIdx] || '').trim();
+      const dateRaw = (values[dateIdx] || '').trim();
+      const description = descIdx >= 0 ? (values[descIdx] || '').trim() || null : null;
+      const season = seasonIdx >= 0 ? (values[seasonIdx] || '').trim() || null : null;
+
+      if (!name) {
+        skipped.push({ line, name: '', reason: 'missing name' });
+        continue;
+      }
+      const eventDate = normalizeDate(dateRaw);
+      if (!eventDate) {
+        skipped.push({
+          line,
+          name,
+          reason: dateRaw ? `invalid date "${dateRaw}" (use YYYY-MM-DD or M/D/YYYY)` : 'missing date',
+        });
+        continue;
+      }
+
+      const key = `${name.toLowerCase()}|${eventDate}`;
+      const dupe =
+        seen.has(key) ||
+        (await dbGet(`SELECT id FROM events WHERE lower(name) = lower(?) AND event_date = ?`, [
+          name,
+          eventDate,
+        ]));
+      if (dupe) {
+        skipped.push({ line, name, reason: `already exists on ${eventDate}` });
+        continue;
+      }
+      seen.add(key);
+      toInsert.push([name, eventDate, description, season]);
+    }
+
+    for (const params of toInsert) {
+      await dbRun(
+        `INSERT INTO events (name, event_date, description, season) VALUES (?, ?, ?, ?)`,
+        params
+      );
+    }
+
+    if (toInsert.length) {
+      await audit('import_events', null, null, req.user.userId, `${toInsert.length} imported`);
+    }
+    res.json({ success: true, inserted: toInsert.length, skipped });
   } catch (err) {
     console.error(err);
     res.status(500).json({ error: 'Import failed' });

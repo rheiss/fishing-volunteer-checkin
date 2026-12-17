@@ -223,6 +223,11 @@ created_at (DATETIME)
 
 **POST /api/events** `{ name, eventDate, description, season }`
 
+**POST /api/import/events**
+- Content-Type: `text/plain` (CSV text with header row `name,date,description,season`)
+- Dates as `YYYY-MM-DD` or `M/D/YYYY`; same name + date is skipped as a duplicate
+- Response: `{ inserted, skipped: [{ line, name, reason }] }`
+
 **GET /api/export/checkins?startDate=YYYY-MM-DD&endDate=YYYY-MM-DD**
 - CSV columns: Volunteer Name, Event, Event Date, Check-in Time (local), Check-in Type, Staff, Notes
 
@@ -244,7 +249,8 @@ created_at (DATETIME)
 3. **Import Volunteers:** Paste CSV data from members database
 4. **Add Volunteer / Reset PIN:** Add a walk-up, or reset a forgotten PIN / unlock a locked-out volunteer
 5. **Add Event:** Create a new fishing event date
-6. **Manual Check-in:** Correct a check-in or add one for someone who forgot (any event date)
+6. **Import Events:** Paste or upload a CSV of events (`name,date,description,season`) for a whole season
+7. **Manual Check-in:** Correct a check-in or add one for someone who forgot (any event date)
 
 ## Security Considerations
 
